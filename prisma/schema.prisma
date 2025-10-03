@@ -1,0 +1,93 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Instansi {
+  id          String   @id @default(cuid())
+  nama        String   @unique
+  kode        String?  @unique
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  karyawan    Karyawan[]
+}
+
+model Karyawan {
+  id          String   @id @default(cuid())
+  fingerId    String   @unique
+  nama        String
+  nip         String   @unique
+  instansiId  String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  instansi    Instansi @relation(fields: [instansiId], references: [id])
+  absensi     Absensi[]
+}
+
+model MesinFingerprint {
+  id          String   @id @default(cuid())
+  nama        String
+  sn          String   @unique
+  password    String
+  lokasi      String?
+  url         String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  absensi     Absensi[]
+}
+
+model Absensi {
+  id          String   @id @default(cuid())
+  karyawanId  String
+  fingerId    String
+  mesinId     String?
+  waktu       DateTime
+  status      String   // 'masuk' atau 'pulang'
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  karyawan    Karyawan @relation(fields: [karyawanId], references: [id])
+  mesin       MesinFingerprint? @relation(fields: [mesinId], references: [id])
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model PengaturanJam {
+  id          String   @id @default(cuid())
+  kategori    String   // 'masuk' atau 'pulang'
+  jamMulai    String   // format: "HH:MM"
+  jamSelesai  String   // format: "HH:MM"
+  keterangan  String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model HariLibur {
+  id          String   @id @default(cuid())
+  tanggal     DateTime // tanggal libur
+  nama        String   // nama libur (ex: "Idul Fitri", "Natal")
+  tipe        String   // 'nasional' atau 'manual'
+  keterangan  String?  // keterangan tambahan
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([tanggal, tipe])
+}
