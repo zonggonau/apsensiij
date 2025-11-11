@@ -21,17 +21,35 @@ export const metadata: Metadata = {
   description: "Sistem Informasi Absensi untuk Badan Kepegawaian Daerah Kabupaten Intan Jaya",
   keywords: ["BKD", "Intan Jaya", "Absensi", "Kepegawaian", "Next.js", "TypeScript"],
   authors: [{ name: "BKD Kabupaten Intan Jaya" }],
+  manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "APSENSI-IJ",
+  },
+  formatDetection: {
+    telephone: false,
+  },
   openGraph: {
     title: "Sistem Absensi BKD Kabupaten Intan Jaya",
     description: "Sistem Informasi Absensi untuk Badan Kepegawaian Daerah Kabupaten Intan Jaya",
-    url: "https://bkd.intanjaya.go.id",
-    siteName: "BKD Intan Jaya",
+    url: "https://absensi.intanjayakab.go.id",
+    siteName: "Absensi ASN Intan Jaya",
     type: "website",
   },
   twitter: {
     card: "summary_large_image",
     title: "Sistem Absensi BKD Kabupaten Intan Jaya",
     description: "Sistem Informasi Absensi untuk Badan Kepegawaian Daerah Kabupaten Intan Jaya",
+  },
+  icons: {
+    icon: [
+      { url: "/favicon-16x16.png", sizes: "16x16", type: "image/png" },
+      { url: "/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+    ],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
   },
 };
 
