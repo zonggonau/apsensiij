@@ -61,7 +61,6 @@ export default function MesinFingerprintTab() {
         setMesinList(data)
       }
     } catch (error) {
-      console.error('Error fetching mesin list:', error)
       toast.error('❌ Gagal mengambil data mesin')
     } finally {
       setLoading(false)
@@ -106,7 +105,6 @@ export default function MesinFingerprintTab() {
         toast.error(`❌ ${result.message}`)
       }
     } catch (error) {
-      console.error('Error adding mesin:', error)
       toast.error('❌ Terjadi kesalahan saat menambah mesin')
     } finally {
       setLoading(false)
@@ -148,7 +146,6 @@ export default function MesinFingerprintTab() {
         toast.error(`❌ ${result.message}`)
       }
     } catch (error) {
-      console.error('Error updating mesin:', error)
       toast.error('❌ Terjadi kesalahan saat memperbarui mesin')
     } finally {
       setLoading(false)
@@ -174,7 +171,6 @@ export default function MesinFingerprintTab() {
         toast.error(`❌ ${result.message}`)
       }
     } catch (error) {
-      console.error('Error deleting mesin:', error)
       toast.error('❌ Terjadi kesalahan saat menghapus mesin')
     }
   }

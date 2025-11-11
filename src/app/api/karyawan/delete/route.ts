@@ -14,8 +14,6 @@ export async function POST(request: NextRequest) {
       }, { status: 400 })
     }
 
-    console.log(`Starting deletion process: ${confirmationType}`)
-
     let deletedKaryawan = 0
     let deletedAbsensi = 0
     let deletedInstansi = 0
@@ -32,8 +30,6 @@ export async function POST(request: NextRequest) {
       // Hapus semua instansi
       const instansiResult = await db.instansi.deleteMany({})
       deletedInstansi = instansiResult.count
-
-      console.log(`Deleted ${deletedKaryawan} karyawan, ${deletedAbsensi} absensi, ${deletedInstansi} instansi`)
 
     } else if (confirmationType === 'instansi' && instansiId) {
       // Validasi instansi ada
@@ -78,8 +74,6 @@ export async function POST(request: NextRequest) {
         where: { id: instansiId }
       })
       deletedInstansi = 1
-
-      console.log(`Deleted instansi ${instansi.nama}: ${deletedKaryawan} karyawan, ${deletedAbsensi} absensi`)
     }
 
     return NextResponse.json({
@@ -91,7 +85,6 @@ export async function POST(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Delete error:', error)
     return NextResponse.json({ 
       message: 'Terjadi kesalahan saat menghapus data',
       error: error instanceof Error ? error.message : 'Unknown error'

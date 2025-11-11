@@ -1,6 +1,22 @@
 import type { NextAuthOptions } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 
+// Validate NEXTAUTH_SECRET
+if (!process.env.NEXTAUTH_SECRET) {
+  throw new Error(
+    "NEXTAUTH_SECRET is not set. Please add it to your .env file.\n" +
+    "Generate a secure secret with: openssl rand -base64 32\n" +
+    "Or run: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\""
+  );
+}
+
+if (process.env.NEXTAUTH_SECRET.length < 32) {
+  throw new Error(
+    "NEXTAUTH_SECRET must be at least 32 characters long for security.\n" +
+    "Generate a secure secret with: openssl rand -base64 32"
+  );
+}
+
 export const authOptions: NextAuthOptions = {
   session: { strategy: "jwt" },
   secret: process.env.NEXTAUTH_SECRET,
@@ -36,6 +52,18 @@ export const authOptions: NextAuthOptions = {
     signIn: "/signin",
   },
   callbacks: {
+    async redirect({ url, baseUrl }) {
+      // After sign in, always redirect to /admin
+      if (url === baseUrl || url === `${baseUrl}/`) {
+        return `${baseUrl}/admin`;
+      }
+      // If callbackUrl is set, use it
+      if (url.startsWith(baseUrl)) {
+        return url;
+      }
+      // Default to /admin
+      return `${baseUrl}/admin`;
+    },
     async jwt({ token, user }) {
       if (user) {
         token.id = (user as any).id;

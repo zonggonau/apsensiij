@@ -70,7 +70,15 @@ export async function GET(request: NextRequest) {
     })
 
     // Process daily data and calculate status
-    const reportData = []
+    const reportData: Array<{
+      tanggal: string
+      pegawai: any
+      jamMasuk: Date | null
+      jamPulang: Date | null
+      status: string
+      totalMasuk: number
+      totalPulang: number
+    }> = []
     
     for (const [date, karyawanMap] of dailyReport) {
       for (const [karyawanId, data] of karyawanMap) {
@@ -112,12 +120,97 @@ export async function GET(request: NextRequest) {
       return await generateMonthlyReport(startDate, endDate, instansiId, instansiList)
     }
 
+    // Get time settings for advanced statistics
+    const pengaturanJam = await db.pengaturanJam.findMany({
+      where: { isActive: true }
+    })
+    
+    const jamMasukSetting = pengaturanJam.find(p => p.kategori === 'masuk')
+    const jamPulangSetting = pengaturanJam.find(p => p.kategori === 'pulang')
+    
+    // Helper function to parse time string "HH:MM" to minutes
+    const timeToMinutes = (timeStr: string) => {
+      const [hours, minutes] = timeStr.split(':').map(Number)
+      return hours * 60 + minutes
+    }
+    
+    // Helper function to get time in minutes from Date
+    const dateToMinutes = (date: Date) => {
+      return date.getHours() * 60 + date.getMinutes()
+    }
+    
+    // Calculate advanced statistics
+    let datangCepat = 0
+    let datangTerlambat = 0
+    let pulangCepat = 0
+    let pulangPalingLama = 0
+    let longestDuration = 0
+    let longestDurationEmployee: any = null
+    
+    if (jamMasukSetting && jamPulangSetting) {
+      const jamMasukMinutes = timeToMinutes(jamMasukSetting.jamMulai)
+      const jamPulangMinutes = timeToMinutes(jamPulangSetting.jamMulai)
+      
+      reportData.forEach(item => {
+        if (item.jamMasuk) {
+          const masukMinutes = dateToMinutes(new Date(item.jamMasuk))
+          
+          // Datang cepat: sebelum jam masuk standar
+          if (masukMinutes < jamMasukMinutes) {
+            datangCepat++
+          }
+          
+          // Datang terlambat: setelah jam masuk standar
+          if (masukMinutes > jamMasukMinutes) {
+            datangTerlambat++
+          }
+        }
+        
+        if (item.jamPulang) {
+          const pulangMinutes = dateToMinutes(new Date(item.jamPulang))
+          
+          // Pulang cepat: sebelum jam pulang standar
+          if (pulangMinutes < jamPulangMinutes) {
+            pulangCepat++
+          }
+          
+          // Pulang paling lama: setelah jam pulang standar
+          if (pulangMinutes > jamPulangMinutes) {
+            pulangPalingLama++
+          }
+        }
+        
+        // Calculate duration in office (only if both masuk and pulang exist)
+        if (item.jamMasuk && item.jamPulang) {
+          const duration = new Date(item.jamPulang).getTime() - new Date(item.jamMasuk).getTime()
+          const durationMinutes = duration / (1000 * 60)
+          
+          if (durationMinutes > longestDuration) {
+            longestDuration = durationMinutes
+            longestDurationEmployee = {
+              pegawai: item.pegawai,
+              tanggal: item.tanggal,
+              jamMasuk: item.jamMasuk,
+              jamPulang: item.jamPulang,
+              duration: durationMinutes
+            }
+          }
+        }
+      })
+    }
+
     // Calculate summary statistics
     const summary = {
       totalHadir: reportData.filter(r => r.status === 'Hadir').length,
       totalTidakHadir: reportData.filter(r => r.status === 'Tidak Hadir').length,
       totalBelumPulang: reportData.filter(r => r.status === 'Belum Pulang').length,
-      totalAbsenTidakLengkap: reportData.filter(r => r.status === 'Absen Tidak Lengkap').length
+      totalAbsenTidakLengkap: reportData.filter(r => r.status === 'Absen Tidak Lengkap').length,
+      // New advanced statistics
+      datangCepat,
+      datangTerlambat,
+      pulangCepat,
+      pulangPalingLama,
+      longestDurationEmployee
     }
 
     return NextResponse.json({
@@ -128,7 +221,6 @@ export async function GET(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Laporan error:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat mengambil data laporan' },
       { status: 500 }

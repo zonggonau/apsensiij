@@ -42,7 +42,6 @@ export async function POST(request: NextRequest) {
       settings: createdSettings
     })
   } catch (error) {
-    console.error('Error initializing pengaturan jam:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat menginisialisasi pengaturan jam' },
       { status: 500 }

@@ -12,7 +12,6 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(pengaturanJam)
   } catch (error) {
-    console.error('Error fetching pengaturan jam:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat mengambil data pengaturan jam' },
       { status: 500 }
@@ -23,6 +22,54 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
+    
+    // Handle bulk settings update
+    if (body.settings && Array.isArray(body.settings)) {
+      const timeRegex = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/
+      
+      // Validate all settings
+      for (const setting of body.settings) {
+        if (!setting.kategori || !setting.jamMulai || !setting.jamSelesai) {
+          return NextResponse.json(
+            { message: 'Semua field harus diisi' },
+            { status: 400 }
+          )
+        }
+        if (!timeRegex.test(setting.jamMulai) || !timeRegex.test(setting.jamSelesai)) {
+          return NextResponse.json(
+            { message: 'Format jam tidak valid. Gunakan format HH:MM' },
+            { status: 400 }
+          )
+        }
+      }
+      
+      // Deactivate all existing settings
+      await db.pengaturanJam.updateMany({
+        data: { isActive: false }
+      })
+      
+      // Create new settings
+      const results = await Promise.all(
+        body.settings.map((setting: any) =>
+          db.pengaturanJam.create({
+            data: {
+              kategori: setting.kategori,
+              jamMulai: setting.jamMulai,
+              jamSelesai: setting.jamSelesai,
+              keterangan: setting.keterangan || null,
+              isActive: true
+            }
+          })
+        )
+      )
+      
+      return NextResponse.json({ 
+        message: 'Pengaturan berhasil disimpan', 
+        data: results 
+      })
+    }
+    
+    // Handle single setting (backward compatibility)
     const { kategori, jamMulai, jamSelesai, keterangan, isActive } = body
 
     // Validate required fields
@@ -70,7 +117,6 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(pengaturanJam)
   } catch (error) {
-    console.error('Error creating pengaturan jam:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat membuat pengaturan jam' },
       { status: 500 }

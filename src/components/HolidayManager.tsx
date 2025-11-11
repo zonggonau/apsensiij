@@ -49,7 +49,6 @@ export default function HolidayManager({ startDate, endDate, onHolidayChange }: 
         setHolidays(data.holidays || [])
       }
     } catch (error) {
-      console.error('Error fetching holidays:', error)
       toast.error('❌ Gagal mengambil data hari libur')
     } finally {
       setLoading(false)
@@ -67,7 +66,6 @@ export default function HolidayManager({ startDate, endDate, onHolidayChange }: 
         onHolidayChange?.()
       }
     } catch (error) {
-      console.error('Error syncing holidays:', error)
       toast.error('❌ Gagal sinkronisasi hari libur nasional')
     } finally {
       setSyncingYear(null)
@@ -101,7 +99,6 @@ export default function HolidayManager({ startDate, endDate, onHolidayChange }: 
         toast.error(`❌ ${error.message}`)
       }
     } catch (error) {
-      console.error('Error adding holiday:', error)
       toast.error('❌ Gagal menambah hari libur')
     }
   }
@@ -127,7 +124,6 @@ export default function HolidayManager({ startDate, endDate, onHolidayChange }: 
         toast.error(`❌ ${error.message}`)
       }
     } catch (error) {
-      console.error('Error deleting holiday:', error)
       toast.error('❌ Gagal menghapus hari libur')
     }
   }

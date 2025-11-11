@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
-import { Calendar, Download, Search, RefreshCw, FileText, CheckCircle, XCircle, AlertCircle, Clock } from 'lucide-react'
+import { Calendar, Download, Search, RefreshCw, FileText, CheckCircle, XCircle, AlertCircle, Clock, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import MonthlyAttendanceTable from '@/components/MonthlyAttendanceTable'
 
 interface LaporanData {
@@ -34,6 +34,7 @@ interface LaporanData {
   }>
   // Monthly format properties
   dates?: string[]
+  allDates?: string[]
   attendanceMatrix?: Array<{
     pegawai: {
       id: string
@@ -52,6 +53,14 @@ interface LaporanData {
       checkOut: Date | null
     }>
   }>
+  holidays?: Array<{
+    id: string
+    tanggal: string
+    nama: string
+    tipe: 'nasional' | 'manual'
+    keterangan?: string
+  }>
+  holidayDates?: string[]
   instansiList: Array<{
     id: string
     nama: string
@@ -65,6 +74,27 @@ interface LaporanData {
     totalAlpha?: number
     totalDays?: number
     totalPegawai?: number
+    datangCepat?: number
+    datangTerlambat?: number
+    pulangCepat?: number
+    pulangPalingLama?: number
+    longestDurationEmployee?: {
+      pegawai: {
+        id: string
+        fingerId: string
+        nama: string
+        nip: string
+        instansi: {
+          id: string
+          nama: string
+          kode: string
+        }
+      }
+      tanggal: string
+      jamMasuk: Date
+      jamPulang: Date
+      duration: number
+    }
   }
   totalRecords: number
 }
@@ -76,6 +106,10 @@ export default function LaporanTab() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [reportFormat, setReportFormat] = useState<'daily' | 'monthly'>('monthly') // Default to monthly
+  const [searchQuery, setSearchQuery] = useState('') // Search by name/NIP
+  const [statusFilter, setStatusFilter] = useState('all') // Filter by status
+  const [currentPage, setCurrentPage] = useState(1) // Pagination for daily view
+  const [pageSize] = useState(50) // Items per page
 
   const fetchLaporanData = async () => {
     setLoading(true)
@@ -92,7 +126,7 @@ export default function LaporanTab() {
         setData(result)
       }
     } catch (error) {
-      console.error('Error fetching laporan data:', error)
+      // Silent error - laporan will handle gracefully
     } finally {
       setLoading(false)
     }
@@ -123,9 +157,33 @@ export default function LaporanTab() {
   const exportToExcel = () => {
     if (!data || !data.reportData) return
 
-    // Create CSV content
-    const headers = ['Tanggal', 'Nama', 'NIP', 'Instansi', 'Jam Masuk', 'Jam Pulang', 'Status']
-    const rows = data.reportData.map(item => [
+    // Get filtered data for export
+    const { paginatedData: allFilteredData } = getFilteredAndPaginatedData()
+    const dataToExport = searchQuery || statusFilter !== 'all' ? allFilteredData : data.reportData
+
+    // Create CSV content with header section
+    const headerSection = [
+      ['LAPORAN KEHADIRAN ASN'],
+      ['BKD Kabupaten Intan Jaya'],
+      [''],
+      ['Periode:', `${startDate} s/d ${endDate}`],
+      ['Instansi:', selectedInstansi === 'all' ? 'Semua Instansi' : data.instansiList.find(i => i.id === selectedInstansi)?.nama || '-'],
+      ...(searchQuery ? [['Pencarian:', searchQuery]] : []),
+      ...(statusFilter !== 'all' ? [['Filter Status:', statusFilter]] : []),
+      [''],
+      ['SUMMARY STATISTIK:'],
+      ['Total Hadir:', data.summary.totalHadir],
+      ['Total Tidak Hadir:', data.summary.totalTidakHadir],
+      ['Total Belum Pulang:', data.summary.totalBelumPulang],
+      ['Total Absen Tidak Lengkap:', data.summary.totalAbsenTidakLengkap],
+      [''],
+      ['DETAIL DATA:']
+    ]
+
+    // Data headers and rows
+    const headers = ['No', 'Tanggal', 'Nama', 'NIP', 'Instansi', 'Jam Masuk', 'Jam Pulang', 'Status']
+    const rows = dataToExport.map((item, index) => [
+      index + 1,
       item.tanggal,
       item.pegawai.nama,
       item.pegawai.nip,
@@ -135,7 +193,8 @@ export default function LaporanTab() {
       item.status
     ])
 
-    const csvContent = [headers, ...rows]
+    // Combine all sections
+    const csvContent = [...headerSection, headers, ...rows]
       .map(row => row.map(cell => `"${cell}"`).join(','))
       .join('\n')
 
@@ -144,7 +203,10 @@ export default function LaporanTab() {
     const link = document.createElement('a')
     const url = URL.createObjectURL(blob)
     link.setAttribute('href', url)
-    link.setAttribute('download', `laporan-absensi-${startDate}-${endDate}.csv`)
+    const filename = searchQuery 
+      ? `laporan-absensi-${startDate}-${endDate}-filtered.csv`
+      : `laporan-absensi-${startDate}-${endDate}.csv`
+    link.setAttribute('download', filename)
     link.style.visibility = 'hidden'
     document.body.appendChild(link)
     link.click()
@@ -178,6 +240,69 @@ export default function LaporanTab() {
       minute: '2-digit' 
     })
   }
+
+  // Quick date filter functions
+  const setCurrentMonth = () => {
+    const today = new Date()
+    const firstDay = new Date(today.getFullYear(), today.getMonth(), 1)
+    const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0)
+    setStartDate(firstDay.toISOString().split('T')[0])
+    setEndDate(lastDay.toISOString().split('T')[0])
+  }
+
+  const setLastMonth = () => {
+    const today = new Date()
+    const firstDay = new Date(today.getFullYear(), today.getMonth() - 1, 1)
+    const lastDay = new Date(today.getFullYear(), today.getMonth(), 0)
+    setStartDate(firstDay.toISOString().split('T')[0])
+    setEndDate(lastDay.toISOString().split('T')[0])
+  }
+
+  const setLast3Months = () => {
+    const today = new Date()
+    const firstDay = new Date(today.getFullYear(), today.getMonth() - 2, 1)
+    const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0)
+    setStartDate(firstDay.toISOString().split('T')[0])
+    setEndDate(lastDay.toISOString().split('T')[0])
+  }
+
+  const setCurrentYear = () => {
+    const today = new Date()
+    const firstDay = new Date(today.getFullYear(), 0, 1)
+    const lastDay = new Date(today.getFullYear(), 11, 31)
+    setStartDate(firstDay.toISOString().split('T')[0])
+    setEndDate(lastDay.toISOString().split('T')[0])
+  }
+
+  // Filter and paginate daily data
+  const getFilteredAndPaginatedData = () => {
+    if (!data || !data.reportData) return { paginatedData: [], totalRecords: 0, totalPages: 0 }
+
+    // Apply search filter
+    let filtered = data.reportData.filter(item => {
+      const matchSearch = searchQuery === '' || 
+        item.pegawai.nama.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        item.pegawai.nip.includes(searchQuery)
+      
+      const matchStatus = statusFilter === 'all' || item.status === statusFilter
+      
+      return matchSearch && matchStatus
+    })
+
+    // Apply pagination
+    const totalRecords = filtered.length
+    const totalPages = Math.ceil(totalRecords / pageSize)
+    const startIndex = (currentPage - 1) * pageSize
+    const endIndex = startIndex + pageSize
+    const paginatedData = filtered.slice(startIndex, endIndex)
+
+    return { paginatedData, totalRecords, totalPages }
+  }
+
+  // Reset page when filters change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery, statusFilter])
 
   // If data is not loaded yet, show loading
   if (!data) {
@@ -269,7 +394,7 @@ export default function LaporanTab() {
 
         {/* Monthly Attendance Table */}
         <MonthlyAttendanceTable 
-          data={data} 
+          data={data as any} 
           onRefresh={fetchLaporanData}
           loading={loading}
         />
@@ -289,6 +414,32 @@ export default function LaporanTab() {
           </CardTitle>
         </CardHeader>
         <CardContent>
+          {/* Search Box */}
+          <div className="mb-4">
+            <Label htmlFor="search">Cari Pegawai</Label>
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
+              <Input
+                id="search"
+                type="text"
+                placeholder="Cari nama atau NIP pegawai..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="pl-10 pr-10"
+              />
+              {searchQuery && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-1 top-1/2 transform -translate-y-1/2 h-7 w-7 p-0"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              )}
+            </div>
+          </div>
+
           <div className="grid md:grid-cols-5 gap-4">
             <div className="space-y-2">
               <Label htmlFor="format">Format Laporan</Label>
@@ -336,28 +487,81 @@ export default function LaporanTab() {
                 onChange={(e) => setEndDate(e.target.value)}
               />
             </div>
-            <div className="flex items-end gap-2">
-              <Button 
-                onClick={fetchLaporanData} 
-                disabled={loading}
-                className="flex-1"
-              >
-                {loading ? (
-                  <RefreshCw className="h-4 w-4 animate-spin mr-2" />
-                ) : (
-                  <Search className="h-4 w-4 mr-2" />
-                )}
-                Filter
-              </Button>
-              <Button 
-                variant="outline"
-                onClick={exportToExcel}
-                disabled={!data.reportData || data.reportData.length === 0}
-              >
-                <Download className="h-4 w-4 mr-2" />
-                Export
-              </Button>
+            <div className="space-y-2">
+              <Label htmlFor="statusFilter">Status</Label>
+              <Select value={statusFilter} onValueChange={setStatusFilter}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Semua Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">Semua Status</SelectItem>
+                  <SelectItem value="Hadir">Hadir</SelectItem>
+                  <SelectItem value="Tidak Hadir">Tidak Hadir</SelectItem>
+                  <SelectItem value="Belum Pulang">Belum Pulang</SelectItem>
+                  <SelectItem value="Absen Tidak Lengkap">Absen Tidak Lengkap</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
+          </div>
+
+          {/* Quick Date Filters */}
+          <div className="mt-4 flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-medium text-gray-600">Shortcut:</span>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={setCurrentMonth}
+              className="text-xs"
+            >
+              Bulan Ini
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={setLastMonth}
+              className="text-xs"
+            >
+              Bulan Lalu
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={setLast3Months}
+              className="text-xs"
+            >
+              3 Bulan Terakhir
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={setCurrentYear}
+              className="text-xs"
+            >
+              Tahun Ini
+            </Button>
+          </div>
+          
+          <div className="mt-4 flex items-end gap-2">
+            <Button 
+              onClick={fetchLaporanData} 
+              disabled={loading}
+              className="flex-1"
+            >
+              {loading ? (
+                <RefreshCw className="h-4 w-4 animate-spin mr-2" />
+              ) : (
+                <Search className="h-4 w-4 mr-2" />
+              )}
+              Filter
+            </Button>
+            <Button 
+              variant="outline"
+              onClick={exportToExcel}
+              disabled={!data.reportData || data.reportData.length === 0}
+            >
+              <Download className="h-4 w-4 mr-2" />
+              Export
+            </Button>
           </div>
         </CardContent>
       </Card>
@@ -410,6 +614,110 @@ export default function LaporanTab() {
         </Card>
       </div>
 
+      {/* Advanced Statistics */}
+      {reportFormat === 'daily' && (
+        <>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="border-l-4 border-l-green-500">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Datang Cepat</p>
+                    <p className="text-2xl font-bold text-green-600">{data.summary.datangCepat || 0}</p>
+                    <p className="text-xs text-gray-500 mt-1">Sebelum jam kerja</p>
+                  </div>
+                  <Clock className="h-8 w-8 text-green-500" />
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-l-4 border-l-red-500">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Datang Terlambat</p>
+                    <p className="text-2xl font-bold text-red-600">{data.summary.datangTerlambat || 0}</p>
+                    <p className="text-xs text-gray-500 mt-1">Setelah jam kerja</p>
+                  </div>
+                  <AlertCircle className="h-8 w-8 text-red-500" />
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-l-4 border-l-orange-500">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Pulang Cepat</p>
+                    <p className="text-2xl font-bold text-orange-600">{data.summary.pulangCepat || 0}</p>
+                    <p className="text-xs text-gray-500 mt-1">Sebelum jam pulang</p>
+                  </div>
+                  <Clock className="h-8 w-8 text-orange-500" />
+                </div>
+              </CardContent>
+            </Card>
+            <Card className="border-l-4 border-l-blue-500">
+              <CardContent className="p-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-medium text-gray-500">Pulang Paling Lama</p>
+                    <p className="text-2xl font-bold text-blue-600">{data.summary.pulangPalingLama || 0}</p>
+                    <p className="text-xs text-gray-500 mt-1">Setelah jam pulang</p>
+                  </div>
+                  <Clock className="h-8 w-8 text-blue-500" />
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Longest Duration Employee */}
+          {data.summary.longestDurationEmployee && (
+            <Card className="border-2 border-purple-200 bg-gradient-to-r from-purple-50 to-pink-50">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <CheckCircle className="h-5 w-5 text-purple-600" />
+                  🏆 Pegawai Paling Lama di Kantor
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                  <div>
+                    <p className="text-sm text-gray-600">Tanggal</p>
+                    <p className="text-lg font-semibold text-gray-900">
+                      {new Date(data.summary.longestDurationEmployee.tanggal).toLocaleDateString('id-ID')}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600">Nama</p>
+                    <p className="text-lg font-bold text-gray-900">
+                      {data.summary.longestDurationEmployee.pegawai.nama}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600">NIP</p>
+                    <p className="text-lg font-mono font-semibold text-gray-700">
+                      {data.summary.longestDurationEmployee.pegawai.nip}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600">Jam Masuk - Pulang</p>
+                    <p className="text-lg font-semibold text-blue-600">
+                      {new Date(data.summary.longestDurationEmployee.jamMasuk).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} 
+                      {' - '}
+                      {new Date(data.summary.longestDurationEmployee.jamPulang).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-sm text-gray-600">Total Durasi</p>
+                    <p className="text-2xl font-bold text-purple-600">
+                      {Math.floor(data.summary.longestDurationEmployee.duration / 60)}j {Math.floor(data.summary.longestDurationEmployee.duration % 60)}m
+                    </p>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </>
+      )}
+
       {/* Laporan Table */}
       <Card>
         <CardHeader>
@@ -429,7 +737,15 @@ export default function LaporanTab() {
             </Button>
           </CardTitle>
           <CardDescription>
-            Menampilkan {data.reportData?.length || 0} record absensi dari {startDate} hingga {endDate}
+            {(() => {
+              const { totalRecords, totalPages } = getFilteredAndPaginatedData()
+              return (
+                <>
+                  Menampilkan {totalRecords} record{searchQuery && ` (hasil pencarian "${searchQuery}")`}{statusFilter !== 'all' && ` (status: ${statusFilter})`} dari {startDate} hingga {endDate}
+                  {totalPages > 1 && ` • Halaman ${currentPage} dari ${totalPages}`}
+                </>
+              )
+            })()}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -437,6 +753,7 @@ export default function LaporanTab() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead>No</TableHead>
                   <TableHead>Tanggal</TableHead>
                   <TableHead>Nama</TableHead>
                   <TableHead>NIP</TableHead>
@@ -447,20 +764,65 @@ export default function LaporanTab() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {data.reportData?.map((item, index) => (
-                  <TableRow key={index}>
-                    <TableCell>{item.tanggal}</TableCell>
-                    <TableCell className="font-medium">{item.pegawai.nama}</TableCell>
-                    <TableCell>{item.pegawai.nip}</TableCell>
-                    <TableCell>{item.pegawai.instansi.nama}</TableCell>
-                    <TableCell>{formatTime(item.jamMasuk)}</TableCell>
-                    <TableCell>{formatTime(item.jamPulang)}</TableCell>
-                    <TableCell>{getStatusBadge(item.status)}</TableCell>
-                  </TableRow>
-                ))}
+                {(() => {
+                  const { paginatedData } = getFilteredAndPaginatedData()
+                  const startIndex = (currentPage - 1) * pageSize
+                  return paginatedData.map((item, index) => (
+                    <TableRow key={index}>
+                      <TableCell>{startIndex + index + 1}</TableCell>
+                      <TableCell>{item.tanggal}</TableCell>
+                      <TableCell className="font-medium">{item.pegawai.nama}</TableCell>
+                      <TableCell>{item.pegawai.nip}</TableCell>
+                      <TableCell>{item.pegawai.instansi.nama}</TableCell>
+                      <TableCell>{formatTime(item.jamMasuk)}</TableCell>
+                      <TableCell>{formatTime(item.jamPulang)}</TableCell>
+                      <TableCell>{getStatusBadge(item.status)}</TableCell>
+                    </TableRow>
+                  ))
+                })()}
               </TableBody>
             </Table>
           </div>
+
+          {/* Pagination Controls */}
+          {(() => {
+            const { totalRecords, totalPages } = getFilteredAndPaginatedData()
+            if (totalPages <= 1) return null
+            
+            const startIndex = (currentPage - 1) * pageSize
+            const endIndex = Math.min(startIndex + pageSize, totalRecords)
+            
+            return (
+              <div className="flex items-center justify-between px-2 py-4">
+                <div className="flex items-center space-x-2 text-sm text-gray-600">
+                  <span>Menampilkan {startIndex + 1} - {endIndex} dari {totalRecords} record</span>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
+                    disabled={currentPage <= 1}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    Previous
+                  </Button>
+                  <span className="text-sm text-gray-600">
+                    Halaman {currentPage} dari {totalPages}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
+                    disabled={currentPage >= totalPages}
+                  >
+                    Next
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            )
+          })()}
         </CardContent>
       </Card>
     </div>

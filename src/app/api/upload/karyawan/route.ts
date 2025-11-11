@@ -46,8 +46,11 @@ export async function POST(request: NextRequest) {
       const keys = Object.keys(row)
       const fingerId = String(row[keys[0]] || '').trim() // Column A
       const nama = String(row[keys[1]] || '').trim()     // Column B
-      const nip = String(row[keys[2]] || '').trim()      // Column C
+      const rawNip = String(row[keys[2]] || '').trim()   // Column C
       const instansiNama = String(row[keys[3]] || '').trim() // Column D
+      
+      // Normalize NIP: remove all spaces
+      const nip = rawNip.replace(/\s+/g, '')
       
       // Only process rows with valid data (at least ID Finger and Nama)
       if (fingerId && nama) {
@@ -69,8 +72,6 @@ export async function POST(request: NextRequest) {
     const errors: string[] = []
     const processedInstansi = new Set<string>()
     const processedNIPs = new Set<string>()
-
-    console.log(`Processing ${karyawanData.length} karyawan records`)
 
     // Process each karyawan
     for (let i = 0; i < karyawanData.length; i++) {
@@ -146,13 +147,10 @@ export async function POST(request: NextRequest) {
         successCount++
 
       } catch (error) {
-        console.error(`Error processing record ${i + 1}:`, error)
         errors.push(`Record ${i + 1}: ${error instanceof Error ? error.message : 'Error tidak diketahui'}`)
         errorCount++
       }
     }
-
-    console.log(`Upload completed: ${successCount} success, ${errorCount} errors, ${processedInstansi.size} instansi created`)
 
     return NextResponse.json({
       message: 'Upload data karyawan selesai',
@@ -165,7 +163,6 @@ export async function POST(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Upload error:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat memproses file. Pastikan file format Excel benar.' },
       { status: 500 }

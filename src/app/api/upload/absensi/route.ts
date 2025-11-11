@@ -35,8 +35,6 @@ export async function POST(request: NextRequest) {
     const errors: string[] = []
     const processedFingerIds = new Set<string>()
 
-    console.log(`Processing ${lines.length} lines from attlog.dat`)
-
     // Process each line
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim()
@@ -146,13 +144,10 @@ export async function POST(request: NextRequest) {
         processedFingerIds.add(fingerId)
 
       } catch (error) {
-        console.error(`Error processing line ${i + 1}:`, error)
         errors.push(`Baris ${i + 1}: ${error instanceof Error ? error.message : 'Error tidak diketahui'}`)
         errorCount++
       }
     }
-
-    console.log(`Upload completed: ${successCount} success, ${errorCount} errors, ${skippedCount} skipped`)
 
     return NextResponse.json({
       message: 'Upload data absensi selesai',
@@ -165,7 +160,6 @@ export async function POST(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Upload error:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat memproses file' },
       { status: 500 }

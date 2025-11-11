@@ -4,6 +4,7 @@ import { useState } from "react";
 import { signIn } from "next-auth/react";
 import { useSearchParams } from "next/navigation";
 import { Building2, Lock, Mail, Eye, EyeOff } from "lucide-react";
+import Image from "next/image";
 
 export default function SignInPage() {
   const params = useSearchParams();
@@ -21,7 +22,7 @@ export default function SignInPage() {
         email,
         password,
         redirect: true,
-        callbackUrl: "/",
+        callbackUrl: "/admin",
       });
     } finally {
       setLoading(false);
@@ -34,7 +35,8 @@ export default function SignInPage() {
         {/* Header dengan Logo */}
         <div className="text-center mb-8">
           <div className="mx-auto w-20 h-20 bg-gradient-to-r from-blue-600 to-cyan-600 rounded-2xl flex items-center justify-center mb-4 shadow-lg">
-            <Building2 className="w-10 h-10 text-white" />
+            {/* <Building2 className="w-10 h-10 text-white" /> */}
+            <Image src="/logo.png" alt="Logo" width={100} height={100} />
           </div>
           <h1 className="text-2xl font-bold text-gray-900 mb-2">
             Sistem Absensi

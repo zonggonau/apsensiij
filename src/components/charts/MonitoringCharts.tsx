@@ -46,6 +46,28 @@ interface MonitoringData {
     nama: string
     kode: string
   }>
+  totalPegawai: number
+  totalRecords: number
+  stats: {
+    selesai: number
+    sedangBekerja: number
+    belumAbsen: number
+    absenTidakLengkap: number
+    sudahAbsen: number
+  }
+  instansiStats: Array<{
+    instansi: {
+      id: string
+      nama: string
+      kode: string
+    }
+    total: number
+    sudahAbsen: number
+    belumAbsen: number
+    selesai: number
+    sedangBekerja: number
+    absenTidakLengkap: number
+  }>
 }
 
 interface MonitoringChartsProps {
@@ -63,32 +85,29 @@ const COLORS = {
 const CHART_COLORS = ['#10b981', '#3b82f6', '#6b7280', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#f97316']
 
 export default function MonitoringCharts({ data, selectedDate }: MonitoringChartsProps) {
-  // Prepare data for status pie chart
+  // Prepare data for status pie chart using stats from API
   const statusData = [
-    { name: 'Selesai', value: data.summary.filter(s => s.status === 'Selesai').length, color: COLORS['Selesai'] },
-    { name: 'Sedang Bekerja', value: data.summary.filter(s => s.status === 'Sedang Bekerja').length, color: COLORS['Sedang Bekerja'] },
-    { name: 'Belum Absen', value: data.summary.filter(s => s.status === 'Belum Absen').length, color: COLORS['Belum Absen'] },
-    { name: 'Absen Tidak Lengkap', value: data.summary.filter(s => s.status === 'Absen Tidak Lengkap').length, color: COLORS['Absen Tidak Lengkap'] }
+    { name: 'Selesai', value: data.stats.selesai, color: COLORS['Selesai'] },
+    { name: 'Sedang Bekerja', value: data.stats.sedangBekerja, color: COLORS['Sedang Bekerja'] },
+    { name: 'Belum Absen', value: data.stats.belumAbsen, color: COLORS['Belum Absen'] },
+    { name: 'Absen Tidak Lengkap', value: data.stats.absenTidakLengkap, color: COLORS['Absen Tidak Lengkap'] }
   ].filter(item => item.value > 0)
 
-  // Prepare data for instansi bar chart
-  const instansiData = data.instansiList.map(instansi => {
-    const instansiSummary = data.summary.filter(s => s.karyawan.instansi.id === instansi.id)
-    return {
-      name: instansi.nama.length > 15 ? instansi.nama.substring(0, 15) + '...' : instansi.nama,
-      fullName: instansi.nama,
-      total: instansiSummary.length,
-      sudahAbsen: instansiSummary.filter(s => s.status !== 'Belum Absen').length,
-      belumAbsen: instansiSummary.filter(s => s.status === 'Belum Absen').length,
-      selesai: instansiSummary.filter(s => s.status === 'Selesai').length,
-      sedangBekerja: instansiSummary.filter(s => s.status === 'Sedang Bekerja').length
-    }
-  }).sort((a, b) => b.sudahAbsen - a.sudahAbsen).slice(0, 10) // Top 10 instansi
+  // Prepare data for instansi bar chart using instansiStats from API
+  const instansiData = data.instansiStats.map(stat => ({
+    name: stat.instansi.nama.length > 15 ? stat.instansi.nama.substring(0, 15) + '...' : stat.instansi.nama,
+    fullName: stat.instansi.nama,
+    total: stat.total,
+    sudahAbsen: stat.sudahAbsen,
+    belumAbsen: stat.belumAbsen,
+    selesai: stat.selesai,
+    sedangBekerja: stat.sedangBekerja
+  })).sort((a, b) => b.sudahAbsen - a.sudahAbsen).slice(0, 10) // Top 10 instansi
 
-  // Calculate percentages
-  const totalKaryawan = data.summary.length
-  const sudahAbsenCount = data.summary.filter(s => s.status !== 'Belum Absen').length
-  const belumAbsenCount = data.summary.filter(s => s.status === 'Belum Absen').length
+  // Calculate percentages using stats from API
+  const totalKaryawan = data.totalPegawai // FIXED: Use totalPegawai from API instead of summary.length
+  const sudahAbsenCount = data.stats.sudahAbsen // FIXED: Use stats from API
+  const belumAbsenCount = data.stats.belumAbsen // FIXED: Use stats from API
   const persentaseSudahAbsen = totalKaryawan > 0 ? ((sudahAbsenCount / totalKaryawan) * 100).toFixed(1) : '0'
   const persentaseBelumAbsen = totalKaryawan > 0 ? ((belumAbsenCount / totalKaryawan) * 100).toFixed(1) : '0'
 
@@ -175,7 +194,7 @@ export default function MonitoringCharts({ data, selectedDate }: MonitoringChart
               <div>
                 <p className="text-sm font-medium text-gray-600">Sedang Bekerja</p>
                 <p className="text-2xl font-bold text-blue-600">
-                  {data.summary.filter(s => s.status === 'Sedang Bekerja').length}
+                  {data.stats.sedangBekerja}
                 </p>
               </div>
               <Clock className="h-8 w-8 text-blue-500" />
@@ -189,7 +208,7 @@ export default function MonitoringCharts({ data, selectedDate }: MonitoringChart
         {/* Status Pie Chart */}
         <FullscreenChart
           title="Distribusi Status Absensi"
-          description={`Total ${totalKaryawan} pegawai${selectedDate ? ` pada ${new Date(selectedDate).toLocaleDateString('id-ID')}` : ''}`}
+          description={`Total ${totalKaryawan} pegawai${selectedDate ? ` pada ${new Date(selectedDate).toLocaleDateString('id-ID')}` : ' hari ini'}`}
           icon={<PieChart className="h-5 w-5 text-blue-500" />}
         >
           <ResponsiveContainer width="100%" height="100%">

@@ -43,11 +43,9 @@ async function getNationalHolidays(year: number) {
       const holidays = JSON.parse(responseText)
       return Array.isArray(holidays) ? holidays : []
     } catch (parseError) {
-      console.error('Failed to parse holiday response:', parseError)
       return []
     }
   } catch (error) {
-    console.error('Error fetching national holidays:', error)
     return []
   }
 }
@@ -122,7 +120,6 @@ export async function GET(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Error fetching holidays:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat mengambil data hari libur' },
       { status: 500 }
@@ -176,7 +173,6 @@ export async function POST(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Error adding holiday:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat menambah hari libur' },
       { status: 500 }
@@ -225,7 +221,6 @@ export async function DELETE(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Error deleting holiday:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat menghapus hari libur' },
       { status: 500 }

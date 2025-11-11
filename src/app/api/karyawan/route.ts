@@ -20,9 +20,9 @@ export async function GET(request: NextRequest) {
 
     if (search) {
       where.OR = [
-        { nama: { contains: search } },
-        { nip: { contains: search } },
-        { fingerId: { contains: search } }
+        { nama: { contains: search, mode: 'insensitive' } },
+        { nip: { contains: search, mode: 'insensitive' } },
+        { fingerId: { contains: search, mode: 'insensitive' } }
       ]
     }
 
@@ -60,7 +60,6 @@ export async function GET(request: NextRequest) {
     })
 
   } catch (error) {
-    console.error('Karyawan data error:', error)
     let errorMessage = 'Terjadi kesalahan saat mengambil data karyawan'
     
     if (error instanceof Error) {
@@ -73,6 +72,96 @@ export async function GET(request: NextRequest) {
     
     return NextResponse.json(
       { message: errorMessage },
+      { status: 500 }
+    )
+  }
+}
+
+export async function PUT(request: NextRequest) {
+  try {
+    const body = await request.json()
+    const { id, nama, nip, instansiId } = body
+
+    // Validation
+    if (!id) {
+      return NextResponse.json(
+        { message: 'ID karyawan harus diisi' },
+        { status: 400 }
+      )
+    }
+
+    if (!nama || !nip || !instansiId) {
+      return NextResponse.json(
+        { message: 'Nama, NIP, dan Instansi harus diisi' },
+        { status: 400 }
+      )
+    }
+
+    // Normalize NIP
+    const normalizedNip = nip.toString().replace(/\s+/g, '').trim()
+
+    // Check if karyawan exists
+    const existingKaryawan = await db.karyawan.findUnique({
+      where: { id }
+    })
+
+    if (!existingKaryawan) {
+      return NextResponse.json(
+        { message: 'Data karyawan tidak ditemukan' },
+        { status: 404 }
+      )
+    }
+
+    // Check if NIP is already used by another employee
+    if (normalizedNip !== existingKaryawan.nip) {
+      const nipExists = await db.karyawan.findFirst({
+        where: {
+          nip: normalizedNip,
+          id: { not: id }
+        }
+      })
+
+      if (nipExists) {
+        return NextResponse.json(
+          { message: 'NIP sudah digunakan oleh pegawai lain' },
+          { status: 400 }
+        )
+      }
+    }
+
+    // Check if instansi exists
+    const instansiExists = await db.instansi.findUnique({
+      where: { id: instansiId }
+    })
+
+    if (!instansiExists) {
+      return NextResponse.json(
+        { message: 'Instansi tidak ditemukan' },
+        { status: 404 }
+      )
+    }
+
+    // Update karyawan
+    const updatedKaryawan = await db.karyawan.update({
+      where: { id },
+      data: {
+        nama: nama.trim(),
+        nip: normalizedNip,
+        instansiId
+      },
+      include: {
+        instansi: true
+      }
+    })
+
+    return NextResponse.json({
+      message: 'Data karyawan berhasil diperbarui',
+      data: updatedKaryawan
+    })
+
+  } catch (error) {
+    return NextResponse.json(
+      { message: 'Terjadi kesalahan saat memperbarui data karyawan' },
       { status: 500 }
     )
   }

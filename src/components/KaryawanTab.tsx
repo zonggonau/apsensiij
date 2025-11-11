@@ -8,7 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Badge } from '@/components/ui/badge'
-import { Search, RefreshCw, Users, Building2, Fingerprint, UserCheck, Calendar, Mail, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Search, RefreshCw, Users, Building2, Fingerprint, UserCheck, Calendar, Mail, ChevronLeft, ChevronRight, Edit, X, Save, Download } from 'lucide-react'
 import { toast } from 'sonner'
 
 interface KaryawanData {
@@ -46,6 +46,15 @@ export default function KaryawanTab() {
   const [currentPage, setCurrentPage] = useState(1)
   const [sortBy, setSortBy] = useState('nama')
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc')
+  
+  // Edit modal states
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [editingKaryawan, setEditingKaryawan] = useState<any>(null)
+  const [editForm, setEditForm] = useState({ nama: '', nip: '', instansiId: '' })
+  const [saving, setSaving] = useState(false)
+  
+  // Export state
+  const [exporting, setExporting] = useState(false)
 
   const fetchKaryawanData = async (page = currentPage) => {
     setLoading(true)
@@ -66,11 +75,9 @@ export default function KaryawanTab() {
         setCurrentPage(result.currentPage)
       } else {
         const error = await response.json()
-        console.error('API Error:', error)
         toast.error(`❌ ${error.message || 'Gagal mengambil data pegawai'}`)
       }
     } catch (error) {
-      console.error('Error fetching pegawai data:', error)
       toast.error('❌ Terjadi kesalahan saat memuat data pegawai. Silakan coba lagi.')
     } finally {
       setLoading(false)
@@ -140,6 +147,146 @@ export default function KaryawanTab() {
     } else {
       setSortBy(field)
       setSortOrder('asc')
+    }
+  }
+
+  const handleEdit = (karyawan: any) => {
+    setEditingKaryawan(karyawan)
+    setEditForm({
+      nama: karyawan.nama,
+      nip: karyawan.nip,
+      instansiId: karyawan.instansi.id
+    })
+    setShowEditModal(true)
+  }
+
+  const handleCloseModal = () => {
+    setShowEditModal(false)
+    setEditingKaryawan(null)
+    setEditForm({ nama: '', nip: '', instansiId: '' })
+  }
+
+  const handleSaveEdit = async () => {
+    if (!editingKaryawan) return
+    
+    // Validation
+    if (!editForm.nama.trim() || !editForm.nip.trim() || !editForm.instansiId) {
+      toast.error('Semua field harus diisi')
+      return
+    }
+
+    setSaving(true)
+    try {
+      const response = await fetch('/api/karyawan', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: editingKaryawan.id,
+          nama: editForm.nama,
+          nip: editForm.nip,
+          instansiId: editForm.instansiId
+        })
+      })
+
+      const result = await response.json()
+
+      if (response.ok) {
+        toast.success('✅ Data pegawai berhasil diperbarui')
+        handleCloseModal()
+        fetchKaryawanData(currentPage) // Refresh data
+      } else {
+        toast.error(result.message || 'Gagal memperbarui data pegawai')
+      }
+    } catch (error) {
+      toast.error('Terjadi kesalahan saat menyimpan data')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const exportToCSV = async () => {
+    setExporting(true)
+    toast.info('📥 Mengambil semua data pegawai...')
+    
+    try {
+      // Fetch ALL employee data with filters
+      const params = new URLSearchParams()
+      if (selectedInstansi !== 'all') params.append('instansiId', selectedInstansi)
+      if (searchTerm) params.append('search', searchTerm)
+      params.append('limit', '10000') // Get all data (max 10,000)
+      
+      const response = await fetch(`/api/karyawan?${params}`)
+      
+      if (!response.ok) {
+        throw new Error('Gagal mengambil data pegawai')
+      }
+      
+      const allData = await response.json()
+      
+      if (!allData.karyawanList || allData.karyawanList.length === 0) {
+        toast.error('Tidak ada data untuk diekspor')
+        return
+      }
+
+      // Helper function to format NIP with spaces
+      const formatNIP = (nip: string) => {
+        // Remove any existing spaces
+        const cleanNip = nip.replace(/\s+/g, '')
+        
+        // Format: XXXXXXXX XXXXXX X XXX (8 digits, 6 digits, 1 digit, 3 digits)
+        if (cleanNip.length === 18) {
+          return `${cleanNip.substring(0, 8)} ${cleanNip.substring(8, 14)} ${cleanNip.substring(14, 15)} ${cleanNip.substring(15, 18)}`
+        }
+        
+        // Return as-is if not 18 digits
+        return nip
+      }
+
+      // CSV Headers
+      const headers = ['ID Finger', 'Nama', 'NIP', 'Instansi', 'Kode Instansi', 'Tanggal Daftar']
+      const csvRows = [headers.join(',')]
+      
+      // CSV Data - export ALL data
+      allData.karyawanList.forEach((emp: any) => {
+        const row = [
+          emp.fingerId,
+          `\"${emp.nama}\"`,
+          formatNIP(emp.nip),
+          `\"${emp.instansi.nama}\"`,
+          emp.instansi.kode,
+          new Date(emp.createdAt).toLocaleDateString('id-ID')
+        ]
+        csvRows.push(row.join(','))
+      })
+      
+      const csvContent = csvRows.join('\n')
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
+      const link = document.createElement('a')
+      const url = URL.createObjectURL(blob)
+      
+      // Generate filename dengan info filter
+      let filename = 'Data_Pegawai_ALL'
+      if (selectedInstansi !== 'all') {
+        const instansiName = allData.instansiList.find((i: any) => i.id === selectedInstansi)?.kode || 'Filtered'
+        filename += `_${instansiName}`
+      }
+      if (searchTerm) {
+        filename += `_Search`
+      }
+      filename += `_${new Date().toISOString().split('T')[0]}.csv`
+      
+      link.setAttribute('href', url)
+      link.setAttribute('download', filename)
+      link.style.visibility = 'hidden'
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      
+      toast.success(`✅ Berhasil export ${allData.karyawanList.length} data pegawai ke CSV`)
+    } catch (error) {
+      toast.error('❌ Gagal export data ke CSV')
+    } finally {
+      setExporting(false)
     }
   }
 
@@ -330,19 +477,42 @@ export default function KaryawanTab() {
                 )}
               </CardDescription>
             </div>
-            <Button 
-              variant="outline" 
-              size="sm"
-              onClick={handleRefresh} 
-              disabled={loading}
-            >
-              {loading ? (
-                <RefreshCw className="h-4 w-4 animate-spin mr-2" />
-              ) : (
-                <RefreshCw className="h-4 w-4 mr-2" />
-              )}
-              Refresh
-            </Button>
+            <div className="flex gap-2">
+              <Button 
+                variant="outline" 
+                size="sm"
+                onClick={exportToCSV}
+                disabled={loading || exporting || !data || data.totalRecords === 0}
+                className="flex items-center gap-1"
+              >
+                {exporting ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 animate-spin" />
+                    <span className="hidden sm:inline">Exporting...</span>
+                    <span className="sm:hidden">...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" />
+                    <span className="hidden sm:inline">Export All CSV</span>
+                    <span className="sm:hidden">CSV</span>
+                  </>
+                )}
+              </Button>
+              <Button 
+                variant="outline" 
+                size="sm"
+                onClick={handleRefresh} 
+                disabled={loading}
+              >
+                {loading ? (
+                  <RefreshCw className="h-4 w-4 animate-spin mr-2" />
+                ) : (
+                  <RefreshCw className="h-4 w-4 mr-2" />
+                )}
+                Refresh
+              </Button>
+            </div>
           </div>
         </CardHeader>
         <CardContent>
@@ -412,6 +582,7 @@ export default function KaryawanTab() {
                         )}
                       </div>
                     </TableHead>
+                    <TableHead className="text-center">Action</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -456,6 +627,19 @@ export default function KaryawanTab() {
                             <Calendar className="h-3 w-3" />
                             {new Date(karyawan.createdAt).toLocaleDateString('id-ID')}
                           </div>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex justify-center">
+                          <Button
+                            onClick={() => handleEdit(karyawan)}
+                            size="sm"
+                            variant="outline"
+                            className="h-8 px-3 text-blue-600 hover:text-blue-700 hover:bg-blue-50 border-blue-200"
+                          >
+                            <Edit className="h-4 w-4 mr-1" />
+                            Edit
+                          </Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -523,6 +707,109 @@ export default function KaryawanTab() {
           )}
         </CardContent>
       </Card>
+
+      {/* Edit Modal */}
+      {showEditModal && editingKaryawan && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg max-w-md w-full mx-4 shadow-2xl">
+            <div className="flex items-center justify-between p-6 border-b">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 bg-blue-100 rounded-lg flex items-center justify-center">
+                  <Edit className="h-5 w-5 text-blue-600" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-semibold">Edit Data Pegawai</h3>
+                  <p className="text-sm text-gray-500">ID Finger: {editingKaryawan.fingerId}</p>
+                </div>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleCloseModal}
+                disabled={saving}
+              >
+                <X className="h-5 w-5" />
+              </Button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="edit-nama">Nama Lengkap</Label>
+                <Input
+                  id="edit-nama"
+                  value={editForm.nama}
+                  onChange={(e) => setEditForm({ ...editForm, nama: e.target.value })}
+                  placeholder="Masukkan nama lengkap"
+                  disabled={saving}
+                  className="h-11"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="edit-nip">NIP</Label>
+                <Input
+                  id="edit-nip"
+                  value={editForm.nip}
+                  onChange={(e) => setEditForm({ ...editForm, nip: e.target.value })}
+                  placeholder="198001012005011001"
+                  disabled={saving}
+                  className="h-11 font-mono"
+                />
+                <p className="text-xs text-gray-500">Format: 18 digit angka</p>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="edit-instansi">Instansi</Label>
+                <Select 
+                  value={editForm.instansiId} 
+                  onValueChange={(value) => setEditForm({ ...editForm, instansiId: value })}
+                  disabled={saving}
+                >
+                  <SelectTrigger className="h-11">
+                    <SelectValue placeholder="Pilih Instansi" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {data?.instansiList.map((instansi) => (
+                      <SelectItem key={instansi.id} value={instansi.id}>
+                        {instansi.nama} ({instansi.kode})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 p-6 border-t bg-gray-50 rounded-b-lg">
+              <Button
+                variant="outline"
+                onClick={handleCloseModal}
+                disabled={saving}
+                className="flex-1"
+              >
+                <X className="h-4 w-4 mr-2" />
+                Batal
+              </Button>
+              <Button
+                onClick={handleSaveEdit}
+                disabled={saving}
+                className="flex-1 bg-blue-600 hover:bg-blue-700"
+              >
+                {saving ? (
+                  <>
+                    <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
+                    Menyimpan...
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-4 w-4 mr-2" />
+                    Simpan
+                  </>
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

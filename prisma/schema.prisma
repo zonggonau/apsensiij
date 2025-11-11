@@ -53,7 +53,13 @@ model Absensi {
   fingerId    String
   mesinId     String?
   waktu       DateTime
-  status      String   // 'masuk' atau 'pulang'
+  status      String
+  
+  // ADD THESE FIELDS
+  latitude    Float?
+  longitude   Float?
+  accuracy    Float?
+  
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
   karyawan    Karyawan @relation(fields: [karyawanId], references: [id])
@@ -90,4 +96,17 @@ model HariLibur {
   updatedAt   DateTime @updatedAt
 
   @@unique([tanggal, tipe])
+}
+
+model LokasiKantor {
+  id          String   @id @default(cuid())
+  nama        String   // Nama lokasi kantor (ex: "Kantor BKD Pusat")
+  latitude    Float    // Koordinat latitude
+  longitude   Float    // Koordinat longitude
+  radius      Int      // Radius dalam meter (ex: 100)
+  alamat      String?  // Alamat lengkap (optional)
+  keterangan  String?  // Keterangan tambahan
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }

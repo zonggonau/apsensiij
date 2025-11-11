@@ -8,6 +8,7 @@ import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Badge } from '@/components/ui/badge'
 import { Calendar, Download, Search, RefreshCw, FileText, Check, X, ChevronLeft, ChevronRight } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import HolidayManager from './HolidayManager'
 
 interface MonthlyAttendanceData {
@@ -90,27 +91,82 @@ export default function MonthlyAttendanceTable({ data, onRefresh, loading }: Mon
     return data.holidays.find(h => h.tanggal === dateString)
   }
 
-  const getAttendanceIcon = (status: 'hadir' | 'alpha', dateString: string) => {
+  const formatTime = (date: Date | null) => {
+    if (!date) return '-'
+    return new Date(date).toLocaleTimeString('id-ID', { 
+      hour: '2-digit', 
+      minute: '2-digit' 
+    })
+  }
+
+  const getAttendanceCell = (attendance: any, dateString: string) => {
     // If it's a holiday, show a special icon
     if (isHoliday(dateString)) {
       const holiday = getHolidayInfo(dateString)
       return (
-        <div className="flex flex-col items-center">
-          <span className="text-xs text-purple-600 font-bold">LIBUR</span>
-          {holiday && (
-            <span className="text-xs text-purple-500 truncate max-w-[30px]" title={holiday.nama}>
-              {holiday.tipe === 'nasional' ? 'N' : 'M'}
-            </span>
-          )}
-        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className="flex flex-col items-center cursor-help">
+              <span className="text-xs text-purple-600 font-bold">LIBUR</span>
+              {holiday && (
+                <span className="text-xs text-purple-500 truncate max-w-[30px]">
+                  {holiday.tipe === 'nasional' ? 'N' : 'M'}
+                </span>
+              )}
+            </div>
+          </TooltipTrigger>
+          <TooltipContent>
+            <div className="text-xs space-y-1">
+              <p className="font-semibold">{holiday?.nama || 'Hari Libur'}</p>
+              <p className="text-gray-500">
+                {holiday?.tipe === 'nasional' ? 'Libur Nasional' : 'Libur Manual'}
+              </p>
+            </div>
+          </TooltipContent>
+        </Tooltip>
       )
     }
     
-    if (status === 'hadir') {
-      return <Check className="h-4 w-4 text-green-600" />
-    } else {
-      return <X className="h-4 w-4 text-red-600" />
-    }
+    const hasAttendance = attendance.checkIn || attendance.checkOut
+    
+    return (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <div className="flex justify-center cursor-help">
+            {attendance.status === 'hadir' ? (
+              <Check className="h-4 w-4 text-green-600" />
+            ) : (
+              <X className="h-4 w-4 text-red-600" />
+            )}
+          </div>
+        </TooltipTrigger>
+        <TooltipContent>
+          <div className="text-xs space-y-1">
+            {hasAttendance ? (
+              <>
+                {attendance.checkIn && (
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold">Masuk:</span>
+                    <span>{formatTime(attendance.checkIn)}</span>
+                  </div>
+                )}
+                {attendance.checkOut && (
+                  <div className="flex items-center gap-2">
+                    <span className="font-semibold">Pulang:</span>
+                    <span>{formatTime(attendance.checkOut)}</span>
+                  </div>
+                )}
+                {!attendance.checkOut && attendance.checkIn && (
+                  <p className="text-yellow-500 italic">Belum pulang</p>
+                )}
+              </>
+            ) : (
+              <p className="text-gray-500 italic">Tidak ada absensi</p>
+            )}
+          </div>
+        </TooltipContent>
+      </Tooltip>
+    )
   }
 
   const getDateHeaderClass = (dateString: string) => {
@@ -164,7 +220,8 @@ export default function MonthlyAttendanceTable({ data, onRefresh, loading }: Mon
   }
 
   return (
-    <div className="space-y-6">
+    <TooltipProvider>
+      <div className="space-y-6">
       {/* Holiday Manager */}
       <HolidayManager
         startDate={data.dates[0]}
@@ -319,9 +376,7 @@ export default function MonthlyAttendanceTable({ data, onRefresh, loading }: Mon
                           key={date} 
                           className={`border p-1 text-center ${getDateCellClass(date)}`}
                         >
-                          <div className="flex justify-center">
-                            {getAttendanceIcon(attendance.status, date)}
-                          </div>
+                          {getAttendanceCell(attendance, date)}
                         </td>
                       )
                     })}
@@ -390,6 +445,7 @@ export default function MonthlyAttendanceTable({ data, onRefresh, loading }: Mon
           </div>
         </CardContent>
       </Card>
-    </div>
+      </div>
+    </TooltipProvider>
   )
 }

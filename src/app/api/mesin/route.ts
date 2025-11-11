@@ -9,7 +9,6 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(mesinList)
   } catch (error) {
-    console.error('Error fetching mesin:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat mengambil data mesin' },
       { status: 500 }
@@ -56,7 +55,6 @@ export async function POST(request: NextRequest) {
       mesin
     })
   } catch (error) {
-    console.error('Error creating mesin:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat menambah mesin' },
       { status: 500 }

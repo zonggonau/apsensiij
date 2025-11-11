@@ -52,7 +52,6 @@ export async function PUT(
       mesin
     })
   } catch (error) {
-    console.error('Error updating mesin:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat memperbarui mesin' },
       { status: 500 }
@@ -85,7 +84,6 @@ export async function DELETE(
       message: 'Mesin fingerprint berhasil dihapus'
     })
   } catch (error) {
-    console.error('Error deleting mesin:', error)
     return NextResponse.json(
       { message: 'Terjadi kesalahan saat menghapus mesin' },
       { status: 500 }
