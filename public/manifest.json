@@ -1,25 +1,48 @@
 {
-  "name": "APSENSI - ASN INTAN JAYA",
-  "short_name": "APSENSI-IJ",
-  "description": "Aplikasi absensi ASN modern dengan fitur lokasi dan monitoring untuk Kabupaten Intan Jaya",
-  "start_url": "/",
-  "display": "standalone",
+  "name": "Absensi BKD Intan Jaya",
+  "short_name": "Absensi",
+  "description": "Sistem Absensi Online BKD Kabupaten Intan Jaya",
+  "theme_color": "#2563eb",
   "background_color": "#ffffff",
-  "theme_color": "#3b82f6",
+  "display": "standalone",
   "orientation": "portrait",
   "scope": "/",
+  "start_url": "/?utm_source=pwa",
   "icons": [
     {
-      "src": "/logo.png",
+      "src": "/android-chrome-192x192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/logo.png",
+      "src": "/android-chrome-512x512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
+    },
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ],
+  "categories": ["business", "productivity", "utilities"],
+  "lang": "id-ID",
+  "dir": "ltr",
+  "prefer_related_applications": false,
+  "screenshots": [
+    {
+      "src": "/screenshot1.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide"
+    },
+    {
+      "src": "/screenshot2.png", 
+      "sizes": "750x1334",
+      "type": "image/png",
+      "form_factor": "narrow"
     }
   ]
 }

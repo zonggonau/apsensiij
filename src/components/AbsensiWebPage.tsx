@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -44,6 +45,7 @@ interface LocationData {
 }
 
 export default function AbsensiWebPage() {
+  const router = useRouter()
   const [nip, setNip] = useState('')
   const [loading, setLoading] = useState(false)
   const [karyawanInfo, setKaryawanInfo] = useState<KaryawanInfo | null>(null)
@@ -52,6 +54,7 @@ export default function AbsensiWebPage() {
   const [location, setLocation] = useState<LocationData | null>(null)
   const [locationStatus, setLocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
   const [hasSavedNip, setHasSavedNip] = useState(false) // Track if cookie exists (client-side only)
+  const [locationChecked, setLocationChecked] = useState(false) // Track if location has been checked on mount
 
   // Cookie functions (client-side only)
   const setCookie = (name: string, value: string, days: number = 30) => {
@@ -78,6 +81,131 @@ export default function AbsensiWebPage() {
     document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 UTC;path=/`
   }
 
+  // Calculate distance between two points using Haversine formula
+  const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+    const R = 6371 // Earth's radius in kilometers
+    const dLat = (lat2 - lat1) * Math.PI / 180
+    const dLon = (lon2 - lon1) * Math.PI / 180
+    const a = 
+      Math.sin(dLat/2) * Math.sin(dLat/2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
+      Math.sin(dLon/2) * Math.sin(dLon/2)
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a))
+    return R * c * 1000 // Convert to meters
+  }
+
+  // Check if user is within any configured office radius
+  const checkLocationRadius = async (): Promise<boolean> => {
+    try {
+      // Get current location
+      const locationPromise = new Promise<LocationData>((resolve, reject) => {
+        if (!navigator.geolocation) {
+          reject(new Error('Geolocation tidak didukung'))
+          return
+        }
+
+        navigator.geolocation.getCurrentPosition(
+          (position) => {
+            resolve({
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              accuracy: position.coords.accuracy
+            })
+          },
+          (error) => {
+            reject(new Error('Gagal mendapatkan lokasi'))
+          },
+          {
+            enableHighAccuracy: true,
+            timeout: 10000,
+            maximumAge: 0
+          }
+        )
+      })
+
+      const userLocation = await locationPromise
+      
+      // Get office locations
+      const response = await fetch('/api/lokasi?activeOnly=true')
+      const data = await response.json()
+
+      if (!response.ok || !data.success) {
+        throw new Error('Gagal mengambil data lokasi kantor')
+      }
+
+      const locations = data.data
+      
+      // If no locations configured, allow access (or you could redirect to setup page)
+      if (locations.length === 0) {
+        console.log('Tidak ada lokasi kantor yang dikonfigurasi')
+        return true
+      }
+
+      console.log('User location:', userLocation)
+      console.log('Office locations:', locations)
+      
+      // Check if user is within any location radius
+      let isWithinRadius = false
+      let minDistance = Infinity
+      let nearestLocation: any = null
+
+      for (const loc of locations) {
+        const distance = calculateDistance(
+          userLocation.latitude,
+          userLocation.longitude,
+          loc.latitude,
+          loc.longitude
+        )
+        
+        console.log(`Distance to ${loc.nama}: ${distance.toFixed(2)}m (radius: ${loc.radius}m)`)
+        
+        if (distance < minDistance) {
+          minDistance = distance
+          nearestLocation = loc
+        }
+        
+        if (distance <= loc.radius) {
+          console.log(`User is within radius of ${loc.nama}: ${distance.toFixed(2)}m <= ${loc.radius}m`)
+          isWithinRadius = true
+        }
+      }
+
+      console.log(`Nearest location: ${nearestLocation?.nama}, distance: ${minDistance.toFixed(2)}m`)
+      console.log(`Is within any radius: ${isWithinRadius}`)
+
+      // User is outside all configured radii
+      setLocation(userLocation)
+      setLocationStatus('success')
+      
+      if (!isWithinRadius) {
+        // Show error message and redirect
+        setMessage({
+          type: 'error',
+          text: `❌ Anda berada di luar radius kantor. Jarak terdekat: ${minDistance.toFixed(0)}m dari ${nearestLocation?.nama}. Radius yang diizinkan: ${nearestLocation?.radius}m.`
+        })
+        
+        // Redirect after a short delay to show the message
+        setTimeout(() => {
+          router.push('/outside-radius')
+        }, 2000)
+        
+        return false
+      }
+
+      return true
+
+    } catch (error) {
+      console.error('Error checking location:', error)
+      // On error, allow access but show error message
+      setLocationStatus('error')
+      setMessage({
+        type: 'error',
+        text: '❌ Gagal mendeteksi lokasi. Pastikan GPS aktif dan izin lokasi diberikan.'
+      })
+      return true
+    }
+  }
+
   // Load NIP from cookie on mount
   useEffect(() => {
     const savedNip = getCookie('absensi_nip')
@@ -95,6 +223,21 @@ export default function AbsensiWebPage() {
       setHasSavedNip(false)
     }
   }, [])
+
+
+  // Check location on component mount
+  useEffect(() => {
+    if (!locationChecked) {
+      setLocationChecked(true)
+      
+      // Check location and redirect if needed
+      checkLocationRadius().then((isWithinRadius) => {
+        if (!isWithinRadius) {
+          router.push('/outside-radius')
+        }
+      })
+    }
+  }, [locationChecked, router])
 
   const autoCheckStatus = async (normalizedNip: string) => {
     setLoading(true)
@@ -305,6 +448,7 @@ export default function AbsensiWebPage() {
       {/* Main Content */}
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 -mt-6 sm:-mt-8 pb-8 sm:pb-12">
         <div className="space-y-4 sm:space-y-6">
+
 
         {/* Alert Messages */}
         {message && (
@@ -648,6 +792,19 @@ export default function AbsensiWebPage() {
                   <p className="text-xs sm:text-sm text-blue-800">
                     <strong>💡 Catatan:</strong> Sistem akan otomatis mendeteksi lokasi dan mencatat absensi Anda menggunakan Finger ID yang terdaftar.
                   </p>
+                </div>
+                <div className="mt-4 p-3 bg-green-50 rounded-lg border border-green-200">
+                  <div className="text-xs sm:text-sm text-green-800">
+                    <p className="font-bold">📱 Cara Install Aplikasi:</p>
+                    <ul className="mt-2 ml-4 list-disc text-xs sm:text-sm space-y-1">
+                      <li><strong>Desktop Chrome/Edge:</strong> Klik ikon ⋮ (menu titik tiga) di kanan address bar → "Install aplikasi"</li>
+                      <li><strong>Android Chrome:</strong> Klik menu ⋮ → "Install app" atau "Add to Home Screen"</li>
+                      <li><strong>iPhone/iPad Safari:</strong> Klik tombol Share <strong>⎋</strong> → "Add to Home Screen"</li>
+                    </ul>
+                    <p className="mt-2 text-green-700">
+                      Setelah diinstall, aplikasi akan muncul di homescreen dan bisa diakses offline
+                    </p>
+                  </div>
                 </div>
               </div>
             </CardContent>

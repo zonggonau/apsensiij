@@ -21,12 +21,6 @@ export const metadata: Metadata = {
   description: "Sistem Informasi Absensi untuk Badan Kepegawaian Daerah Kabupaten Intan Jaya",
   keywords: ["BKD", "Intan Jaya", "Absensi", "Kepegawaian", "Next.js", "TypeScript"],
   authors: [{ name: "BKD Kabupaten Intan Jaya" }],
-  manifest: "/manifest.json",
-  appleWebApp: {
-    capable: true,
-    statusBarStyle: "default",
-    title: "APSENSI-IJ",
-  },
   formatDetection: {
     telephone: false,
   },
