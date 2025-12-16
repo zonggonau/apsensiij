@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "sonner";
@@ -16,10 +16,19 @@ const geistMono = Geist_Mono({
   subsets: ["latin"],
 });
 
+export const viewport: Viewport = {
+  themeColor: "#2563eb",
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
+};
+
 export const metadata: Metadata = {
   title: "Sistem Absensi BKD Kabupaten Intan Jaya",
   description: "Sistem Informasi Absensi untuk Badan Kepegawaian Daerah Kabupaten Intan Jaya",
-  keywords: ["BKD", "Intan Jaya", "Absensi", "Kepegawaian", "Next.js", "TypeScript"],
+  manifest: "/manifest.json",
+  keywords: ["BKD", "Intan Jaya", "Absensi", "Kepegawaian", "Next.js", "TypeScript", "PWA"],
   authors: [{ name: "BKD Kabupaten Intan Jaya" }],
   formatDetection: {
     telephone: false,
@@ -44,6 +53,11 @@ export const metadata: Metadata = {
     apple: [
       { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
     ],
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Absensi BKD",
   },
 };
 

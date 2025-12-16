@@ -2,27 +2,40 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Badge } from '@/components/ui/badge'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import { 
-  LogIn, 
-  LogOut, 
-  Search, 
-  CheckCircle, 
-  XCircle, 
-  Clock,
+import { toast } from 'sonner'
+import {
+  LogIn,
+  LogOut,
   User,
-  Building2,
   Fingerprint,
-  Calendar,
   MapPin,
-  Navigation,
-  Trash2
+  RefreshCw,
+  LogOut as SignOutIcon,
+  Download
 } from 'lucide-react'
+
+// --- Constants: Schedule & Config ---
+
+// Default fallback schedule
+const DEFAULT_SCHEDULE = {
+  masuk: {
+    startOpen: '06:00',
+    startNormal: '07:30',
+    endNormal: '08:30',
+    endClose: '12:00'
+  },
+  pulang: {
+    startOpen: '12:00',
+    startNormal: '13:30',
+    endNormal: '14:30',
+    endClose: '21:00'
+  }
+}
+
+// --- Interfaces ---
 
 interface KaryawanInfo {
   nama: string
@@ -44,771 +57,618 @@ interface LocationData {
   accuracy: number
 }
 
+// --- Helper Functions ---
+
+const getMinutes = (timeStr: string) => {
+  if (!timeStr) return 0
+  const [hours, minutes] = timeStr.split(':').map(Number)
+  return hours * 60 + minutes
+}
+
+const getCurrentMinutes = (date: Date) => {
+  return date.getHours() * 60 + date.getMinutes()
+}
+
+const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+  const R = 6371 // Earth's radius in km
+  const dLat = (lat2 - lat1) * Math.PI / 180
+  const dLon = (lon2 - lon1) * Math.PI / 180
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2)
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+  return R * c * 1000 // meters
+}
+
+const setCookie = (name: string, value: string, days: number = 30) => {
+  if (typeof window === 'undefined') return
+  const expires = new Date()
+  expires.setTime(expires.getTime() + days * 24 * 60 * 60 * 1000)
+  document.cookie = `${name}=${value};expires=${expires.toUTCString()};path=/`
+}
+
+const getCookie = (name: string): string | null => {
+  if (typeof window === 'undefined') return null
+  const nameEQ = name + "="
+  const ca = document.cookie.split(';')
+  for (let i = 0; i < ca.length; i++) {
+    let c = ca[i]
+    while (c.charAt(0) === ' ') c = c.substring(1, c.length)
+    if (c.indexOf(nameEQ) === 0) return c.substring(nameEQ.length, c.length)
+  }
+  return null
+}
+
+const deleteCookie = (name: string) => {
+  if (typeof window === 'undefined') return
+  document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 UTC;path=/`
+}
+
+// --- Main Component ---
+
 export default function AbsensiWebPage() {
   const router = useRouter()
+
+  // State
+  const [mounted, setMounted] = useState(false)
+  const [currentTime, setCurrentTime] = useState<Date | null>(null)
   const [nip, setNip] = useState('')
   const [loading, setLoading] = useState(false)
   const [karyawanInfo, setKaryawanInfo] = useState<KaryawanInfo | null>(null)
   const [attendanceStatus, setAttendanceStatus] = useState<AttendanceStatus | null>(null)
-  const [message, setMessage] = useState<{ type: 'success' | 'error' | 'info', text: string } | null>(null)
   const [location, setLocation] = useState<LocationData | null>(null)
-  const [locationStatus, setLocationStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle')
-  const [hasSavedNip, setHasSavedNip] = useState(false) // Track if cookie exists (client-side only)
-  const [locationChecked, setLocationChecked] = useState(false) // Track if location has been checked on mount
+  const [isInRange, setIsInRange] = useState<boolean | null>(null)
+  const [locationName, setLocationName] = useState<string>('Mendeteksi lokasi...')
 
-  // Cookie functions (client-side only)
-  const setCookie = (name: string, value: string, days: number = 30) => {
-    if (typeof window === 'undefined') return
-    const expires = new Date()
-    expires.setTime(expires.getTime() + days * 24 * 60 * 60 * 1000)
-    document.cookie = `${name}=${value};expires=${expires.toUTCString()};path=/`
-  }
+  // Schedule State
+  const [schedule, setSchedule] = useState(DEFAULT_SCHEDULE)
+  const [scheduleLoaded, setScheduleLoaded] = useState(false)
 
-  const getCookie = (name: string): string | null => {
-    if (typeof window === 'undefined') return null
-    const nameEQ = name + "="
-    const ca = document.cookie.split(';')
-    for (let i = 0; i < ca.length; i++) {
-      let c = ca[i]
-      while (c.charAt(0) === ' ') c = c.substring(1, c.length)
-      if (c.indexOf(nameEQ) === 0) return c.substring(nameEQ.length, c.length)
-    }
-    return null
-  }
+  // PWA Install Prompt State
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null)
+  const [showInstallBtn, setShowInstallBtn] = useState(false)
 
-  const deleteCookie = (name: string) => {
-    if (typeof window === 'undefined') return
-    document.cookie = `${name}=;expires=Thu, 01 Jan 1970 00:00:00 UTC;path=/`
-  }
-
-  // Calculate distance between two points using Haversine formula
-  const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
-    const R = 6371 // Earth's radius in kilometers
-    const dLat = (lat2 - lat1) * Math.PI / 180
-    const dLon = (lon2 - lon1) * Math.PI / 180
-    const a = 
-      Math.sin(dLat/2) * Math.sin(dLat/2) +
-      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * 
-      Math.sin(dLon/2) * Math.sin(dLon/2)
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a))
-    return R * c * 1000 // Convert to meters
-  }
-
-  // Check if user is within any configured office radius
-  const checkLocationRadius = async (): Promise<boolean> => {
-    try {
-      // Get current location
-      const locationPromise = new Promise<LocationData>((resolve, reject) => {
-        if (!navigator.geolocation) {
-          reject(new Error('Geolocation tidak didukung'))
-          return
-        }
-
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            resolve({
-              latitude: position.coords.latitude,
-              longitude: position.coords.longitude,
-              accuracy: position.coords.accuracy
-            })
-          },
-          (error) => {
-            reject(new Error('Gagal mendapatkan lokasi'))
-          },
-          {
-            enableHighAccuracy: true,
-            timeout: 10000,
-            maximumAge: 0
-          }
-        )
-      })
-
-      const userLocation = await locationPromise
-      
-      // Get office locations
-      const response = await fetch('/api/lokasi?activeOnly=true')
-      const data = await response.json()
-
-      if (!response.ok || !data.success) {
-        throw new Error('Gagal mengambil data lokasi kantor')
-      }
-
-      const locations = data.data
-      
-      // If no locations configured, allow access (or you could redirect to setup page)
-      if (locations.length === 0) {
-        console.log('Tidak ada lokasi kantor yang dikonfigurasi')
-        return true
-      }
-
-      console.log('User location:', userLocation)
-      console.log('Office locations:', locations)
-      
-      // Check if user is within any location radius
-      let isWithinRadius = false
-      let minDistance = Infinity
-      let nearestLocation: any = null
-
-      for (const loc of locations) {
-        const distance = calculateDistance(
-          userLocation.latitude,
-          userLocation.longitude,
-          loc.latitude,
-          loc.longitude
-        )
-        
-        console.log(`Distance to ${loc.nama}: ${distance.toFixed(2)}m (radius: ${loc.radius}m)`)
-        
-        if (distance < minDistance) {
-          minDistance = distance
-          nearestLocation = loc
-        }
-        
-        if (distance <= loc.radius) {
-          console.log(`User is within radius of ${loc.nama}: ${distance.toFixed(2)}m <= ${loc.radius}m`)
-          isWithinRadius = true
-        }
-      }
-
-      console.log(`Nearest location: ${nearestLocation?.nama}, distance: ${minDistance.toFixed(2)}m`)
-      console.log(`Is within any radius: ${isWithinRadius}`)
-
-      // User is outside all configured radii
-      setLocation(userLocation)
-      setLocationStatus('success')
-      
-      if (!isWithinRadius) {
-        // Show error message and redirect
-        setMessage({
-          type: 'error',
-          text: `❌ Anda berada di luar radius kantor. Jarak terdekat: ${minDistance.toFixed(0)}m dari ${nearestLocation?.nama}. Radius yang diizinkan: ${nearestLocation?.radius}m.`
-        })
-        
-        // Redirect after a short delay to show the message
-        setTimeout(() => {
-          router.push('/outside-radius')
-        }, 2000)
-        
-        return false
-      }
-
-      return true
-
-    } catch (error) {
-      console.error('Error checking location:', error)
-      // On error, allow access but show error message
-      setLocationStatus('error')
-      setMessage({
-        type: 'error',
-        text: '❌ Gagal mendeteksi lokasi. Pastikan GPS aktif dan izin lokasi diberikan.'
-      })
-      return true
-    }
-  }
-
-  // Load NIP from cookie on mount
+  // Clock Effect
   useEffect(() => {
+    setMounted(true)
+    setCurrentTime(new Date())
+    const timer = setInterval(() => setCurrentTime(new Date()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+
+  // PWA Install Prompt Listener
+  useEffect(() => {
+    const handler = (e: any) => {
+      e.preventDefault()
+      setDeferredPrompt(e)
+      setShowInstallBtn(true)
+    }
+    window.addEventListener('beforeinstallprompt', handler)
+    return () => window.removeEventListener('beforeinstallprompt', handler)
+  }, [])
+
+  const handleInstallClick = async () => {
+    if (!deferredPrompt) return
+    deferredPrompt.prompt()
+    const { outcome } = await deferredPrompt.userChoice
+    if (outcome === 'accepted') {
+      setDeferredPrompt(null)
+      setShowInstallBtn(false)
+    }
+  }
+
+  // Initial Data Load & Geolocation
+  useEffect(() => {
+    fetchSchedule()
+
     const savedNip = getCookie('absensi_nip')
     if (savedNip) {
       setNip(savedNip)
-      setHasSavedNip(true) // Update state for UI
-      // Auto-check status if NIP exists
-      setTimeout(() => {
-        const normalizedNip = savedNip.replace(/\s+/g, '').trim()
-        if (normalizedNip) {
-          autoCheckStatus(normalizedNip)
-        }
-      }, 500)
-    } else {
-      setHasSavedNip(false)
+      const normalizedNip = savedNip.replace(/\s+/g, '').trim()
+      if (normalizedNip) {
+        checkStatus(normalizedNip, true)
+      }
     }
+    verifyLocation()
   }, [])
 
+  const fetchSchedule = async () => {
+    try {
+      const response = await fetch('/api/pengaturan-jam')
+      if (response.ok) {
+        const data = await response.json()
 
-  // Check location on component mount
-  useEffect(() => {
-    if (!locationChecked) {
-      setLocationChecked(true)
-      
-      // Check location and redirect if needed
-      checkLocationRadius().then((isWithinRadius) => {
-        if (!isWithinRadius) {
-          router.push('/outside-radius')
+        const masuk = data.find((p: any) => p.kategori === 'masuk')
+        const pulang = data.find((p: any) => p.kategori === 'pulang')
+        const tolMasuk = data.find((p: any) => p.kategori === 'toleransi_masuk')
+        const tolPulang = data.find((p: any) => p.kategori === 'toleransi_pulang')
+
+        // Construct new schedule based on API data
+        // Using "toleransi mulai" as "startOpen" (when button appears/enabled)
+        // Using "jam mulai work" as "startNormal" (check as On Time)
+        // Using "toleransi selesai" as "endNormal" (check as Late starts after this)
+        const newSchedule = {
+          masuk: {
+            startOpen: tolMasuk?.jamMulai || DEFAULT_SCHEDULE.masuk.startOpen,
+            startNormal: masuk?.jamMulai || DEFAULT_SCHEDULE.masuk.startNormal,
+            endNormal: tolMasuk?.jamSelesai || DEFAULT_SCHEDULE.masuk.endNormal,
+            endClose: '12:00' // Keeping hardcoded closing for now
+          },
+          pulang: {
+            startOpen: tolPulang?.jamMulai || DEFAULT_SCHEDULE.pulang.startOpen,
+            startNormal: pulang?.jamMulai || DEFAULT_SCHEDULE.pulang.startNormal,
+            endNormal: tolPulang?.jamSelesai || DEFAULT_SCHEDULE.pulang.endNormal,
+            endClose: '21:00'
+          }
         }
-      })
+        setSchedule(newSchedule)
+        setScheduleLoaded(true)
+      }
+    } catch (error) {
+      console.error('Failed to load schedule', error)
+      // Keep using default
     }
-  }, [locationChecked, router])
+  }
 
-  const autoCheckStatus = async (normalizedNip: string) => {
+  // Time Status Logic
+  const getTimeStatus = (type: 'masuk' | 'pulang') => {
+    if (!currentTime) return { canAbsen: false, status: '...', message: 'Memuat waktu...' }
+
+    const now = getCurrentMinutes(currentTime)
+
+    if (type === 'masuk') {
+      const open = getMinutes(schedule.masuk.startOpen)
+      const start = getMinutes(schedule.masuk.startNormal)
+      const end = getMinutes(schedule.masuk.endNormal)
+      const close = getMinutes(schedule.masuk.endClose)
+
+      if (now < open) return { canAbsen: false, status: 'Belum Buka', message: `Absen masuk dibuka pukul ${schedule.masuk.startOpen}` }
+      if (now > close) return { canAbsen: false, status: 'Tutup', message: 'Jam absen masuk telah berakhir' }
+
+      // Valid Windows
+      if (now < start) return { canAbsen: true, status: 'Datang Cepat', message: 'Anda datang lebih awal', color: 'text-blue-600', bg: 'bg-blue-50', border: 'border-blue-200' }
+      if (now <= end) return { canAbsen: true, status: 'Tepat Waktu', message: 'Absen tepat waktu', color: 'text-green-600', bg: 'bg-green-50', border: 'border-green-200' }
+      return { canAbsen: true, status: 'Terlambat', message: 'Anda terlambat', color: 'text-orange-600', bg: 'bg-orange-50', border: 'border-orange-200' }
+    } else {
+      const open = getMinutes(schedule.pulang.startOpen)
+      const start = getMinutes(schedule.pulang.startNormal)
+      const end = getMinutes(schedule.pulang.endNormal)
+      const close = getMinutes(schedule.pulang.endClose)
+
+      if (now < open) return { canAbsen: false, status: 'Belum Buka', message: `Absen pulang dibuka pukul ${schedule.pulang.startOpen}` }
+      if (now > close) return { canAbsen: false, status: 'Tutup', message: 'Jam absen pulang telah berakhir' }
+
+      // Valid Windows
+      if (now < start) return { canAbsen: true, status: 'Pulang Cepat', message: 'Pulang sebelum waktunya', color: 'text-orange-600', bg: 'bg-orange-50', border: 'border-orange-200' }
+      if (now <= end) return { canAbsen: true, status: 'Tepat Waktu', message: 'Pulang tepat waktu', color: 'text-green-600', bg: 'bg-green-50', border: 'border-green-200' }
+      return { canAbsen: true, status: 'Lembur', message: 'Pulang setelah jam kerja', color: 'text-purple-600', bg: 'bg-purple-50', border: 'border-purple-200' }
+    }
+  }
+
+  // Functions
+  const verifyLocation = async () => {
     setLoading(true)
     try {
-      const response = await fetch(`/api/absensi-web?nip=${encodeURIComponent(normalizedNip)}`)
+      if (!navigator.geolocation) {
+        toast.error('Geolocation tidak didukung browser ini.')
+        setLoading(false)
+        return
+      }
+
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          const userLoc: LocationData = {
+            latitude: position.coords.latitude,
+            longitude: position.coords.longitude,
+            accuracy: position.coords.accuracy
+          }
+          setLocation(userLoc)
+
+          try {
+            const res = await fetch('/api/lokasi?activeOnly=true')
+            const result = await res.json()
+
+            if (result.success && result.data.length > 0) {
+              let nearestDist = Infinity
+              let nearestLoc: any = null
+              let withinRange = false
+
+              for (const office of result.data) {
+                const dist = calculateDistance(
+                  userLoc.latitude,
+                  userLoc.longitude,
+                  office.latitude,
+                  office.longitude
+                )
+                if (dist < nearestDist) {
+                  nearestDist = dist
+                  nearestLoc = office
+                }
+                if (dist <= office.radius) {
+                  withinRange = true
+                }
+              }
+
+              setIsInRange(withinRange)
+
+              if (withinRange) {
+                setLocationName(nearestLoc?.nama || 'Di Dalam Radius Kantor')
+                if (nip) {
+                  const normalizedNip = nip.replace(/\s+/g, '').trim()
+                  if (normalizedNip) checkStatus(normalizedNip, true)
+                }
+              } else {
+                setLocationName(`Luar Jangkauan (${nearestDist.toFixed(0)}m dari kantor)`)
+              }
+            } else {
+              setIsInRange(true)
+              setLocationName('Lokasi Kantor (Tanpa Batasan)')
+            }
+          } catch (err) {
+            console.error(err)
+            toast.error('Gagal mengambil data lokasi kantor.')
+          } finally {
+            setLoading(false)
+          }
+        },
+        (err) => {
+          console.error(err)
+          toast.error('Gagal mendapatkan lokasi. Pastikan GPS aktif.')
+          setLocationName('Lokasi Tidak Terdeteksi')
+          setLoading(false)
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      )
+    } catch (e) {
+      console.error(e)
+      setLoading(false)
+    }
+  }
+
+  const checkStatus = async (inputNip: string, silent = false) => {
+    if (!inputNip) return
+    const normalized = inputNip.replace(/\s+/g, '').trim()
+
+    if (!silent) setLoading(true)
+
+    try {
+      const response = await fetch(`/api/absensi-web?nip=${encodeURIComponent(normalized)}`)
       const data = await response.json()
 
       if (response.ok) {
         setKaryawanInfo(data.karyawan)
         setAttendanceStatus(data.today)
-        setMessage({ type: 'success', text: '✅ Data dimuat dari cookie' })
+        setCookie('absensi_nip', normalized, 30)
+        if (!silent) toast.success('Data pegawai ditemukan.')
+      } else {
+        if (!silent) toast.error(data.message || 'Data tidak ditemukan.')
       }
     } catch (error) {
-      // Silent fail for auto-load
+      if (!silent) toast.error('Terjadi kesalahan koneksi.')
     } finally {
-      setLoading(false)
+      if (!silent) setLoading(false)
     }
   }
 
-  const clearSavedNip = () => {
-    deleteCookie('absensi_nip')
-    setNip('')
-    setKaryawanInfo(null)
-    setAttendanceStatus(null)
-    setHasSavedNip(false) // Update state
-    setMessage({ type: 'info', text: 'NIP yang tersimpan telah dihapus' })
-  }
+  const handleAbsensi = async (type: 'masuk' | 'pulang') => {
+    if (isInRange === false) {
+      toast.error('Anda berada di luar radius kantor.')
+      return
+    }
 
-  const checkStatus = async () => {
-    // Normalize NIP: remove all spaces
-    const normalizedNip = nip.replace(/\s+/g, '').trim()
-    
-    if (!normalizedNip) {
-      setMessage({ type: 'error', text: 'Silakan masukkan NIP terlebih dahulu' })
+    // Client-side Time Check
+    const timeStatus = getTimeStatus(type)
+    if (!timeStatus.canAbsen) {
+      toast.error(timeStatus.message)
       return
     }
 
     setLoading(true)
-    setMessage(null)
-
     try {
-      const response = await fetch(`/api/absensi-web?nip=${encodeURIComponent(normalizedNip)}`)
-      const data = await response.json()
-
-      if (!response.ok) {
-        throw new Error(data.message || 'Gagal mengecek status')
-      }
-
-      setKaryawanInfo(data.karyawan)
-      setAttendanceStatus(data.today)
-      setMessage({ type: 'success', text: 'Status absensi berhasil dimuat' })
-      
-      // Save NIP to cookie
-      setCookie('absensi_nip', normalizedNip, 30)
-      setHasSavedNip(true) // Update state
-
-    } catch (error: any) {
-      setMessage({ type: 'error', text: error.message || 'Terjadi kesalahan saat mengecek status' })
-      setKaryawanInfo(null)
-      setAttendanceStatus(null)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const getLocation = (): Promise<LocationData> => {
-    return new Promise((resolve, reject) => {
-      if (!navigator.geolocation) {
-        reject(new Error('Geolocation tidak didukung oleh browser Anda'))
-        return
-      }
-
-      setLocationStatus('loading')
-      
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const locationData: LocationData = {
-            latitude: position.coords.latitude,
-            longitude: position.coords.longitude,
-            accuracy: position.coords.accuracy
-          }
-          setLocation(locationData)
-          setLocationStatus('success')
-          resolve(locationData)
-        },
-        (error) => {
-          setLocationStatus('error')
-          reject(new Error('Gagal mendapatkan lokasi. Pastikan GPS aktif dan izin lokasi diberikan.'))
-        },
-        {
-          enableHighAccuracy: true,
-          timeout: 10000,
-          maximumAge: 0
-        }
-      )
-    })
-  }
-
-  const handleAbsensi = async (status: 'masuk' | 'pulang') => {
-    // Normalize NIP: remove all spaces
-    const normalizedNip = nip.replace(/\s+/g, '').trim()
-    
-    if (!normalizedNip) {
-      setMessage({ type: 'error', text: 'Silakan masukkan NIP terlebih dahulu' })
-      return
-    }
-
-    setLoading(true)
-    setMessage(null)
-
-    try {
-      // Get location first
-      let locationData: LocationData | null = null
-      try {
-        locationData = await getLocation()
-        setMessage({ type: 'info', text: '📍 Lokasi terdeteksi, memproses absensi...' })
-      } catch (error: any) {
-        setMessage({ type: 'error', text: error.message || 'Gagal mendapatkan lokasi' })
-        setLoading(false)
-        return
-      }
+      const normalizedNip = nip.replace(/\s+/g, '').trim()
 
       const response = await fetch('/api/absensi-web', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ 
-          nip: normalizedNip, 
-          status,
-          location: locationData 
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          nip: normalizedNip,
+          status: type,
+          location: location,
+          timeStatus: timeStatus.status // Send status to server if needed
         })
       })
 
       const data = await response.json()
 
-      if (!response.ok) {
-        throw new Error(data.message || 'Gagal mencatat absensi')
+      if (response.ok) {
+        toast.success(`Absen ${type} berhasil! Status: ${timeStatus.status}`)
+        checkStatus(normalizedNip, true)
+      } else {
+        toast.error(data.message || 'Gagal melakukan absensi.')
       }
-
-      setMessage({ 
-        type: 'success', 
-        text: `✅ Absensi ${status} berhasil dicatat pada ${new Date(data.data.waktu).toLocaleTimeString('id-ID')}` 
-      })
-
-      // Refresh status
-      setTimeout(() => {
-        checkStatus()
-      }, 1000)
-
-    } catch (error: any) {
-      setMessage({ type: 'error', text: error.message || 'Terjadi kesalahan saat mencatat absensi' })
+    } catch (error) {
+      toast.error('Terjadi kesalahan sistem.')
     } finally {
       setLoading(false)
     }
   }
 
-  const formatTime = (dateString: string | null) => {
-    if (!dateString) return '-'
-    return new Date(dateString).toLocaleTimeString('id-ID', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    })
+  const handleLogout = () => {
+    deleteCookie('absensi_nip')
+    setNip('')
+    setKaryawanInfo(null)
+    setAttendanceStatus(null)
+    toast.info('Sesi diakhiri.')
   }
 
-  const formatDate = () => {
-    return new Date().toLocaleDateString('id-ID', {
+  // --- Render Helpers ---
+
+  const formatDate = (date: Date) => {
+    return new Intl.DateTimeFormat('id-ID', {
       weekday: 'long',
-      year: 'numeric',
+      day: 'numeric',
       month: 'long',
-      day: 'numeric'
-    })
+      year: 'numeric'
+    }).format(date)
   }
 
-  return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-100">
-      {/* Hero Header */}
-      <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 text-white">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-          <div className="text-center space-y-3 sm:space-y-4">
-            <div className="inline-block">
-              <div className="bg-white/10 backdrop-blur-sm rounded-2xl px-4 sm:px-6 py-2 sm:py-3 border border-white/20">
-                <div className="flex items-center gap-2 sm:gap-3">
-                  <div className="h-10 w-10 sm:h-12 sm:w-12 bg-white/20 rounded-xl flex items-center justify-center">
-                    <Fingerprint className="h-5 w-5 sm:h-6 sm:w-6" />
-                  </div>
-                  <div className="text-left">
-                    <h1 className="text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight">
-                      Absensi Online
-                    </h1>
-                    <p className="text-xs sm:text-sm text-blue-100">Sistem Presensi Digital</p>
-                  </div>
-                </div>
+  const formatTime = (timeStr: string | null) => {
+    if (!timeStr) return '--:--'
+    return new Date(timeStr).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+  }
+
+  const infoMasuk = getTimeStatus('masuk')
+  const infoPulang = getTimeStatus('pulang')
+
+  // --- VIEW 1: OUTSIDE RANGE ---
+  if (isInRange === false) {
+    return (
+      <div className="min-h-screen bg-slate-100 flex justify-center items-center p-6">
+        <Card className="w-full max-w-sm border-none shadow-2xl bg-white rounded-[2rem] overflow-hidden relative">
+          <div className="absolute top-0 w-full h-3 bg-red-500" />
+          <CardContent className="pt-12 pb-10 px-8 text-center flex flex-col items-center gap-6">
+
+            <div className="relative">
+              <div className="absolute inset-0 bg-red-100 rounded-full animate-ping opacity-75"></div>
+              <div className="relative w-24 h-24 bg-red-50 rounded-full flex items-center justify-center">
+                <MapPin className="w-10 h-10 text-red-500" />
               </div>
             </div>
-            <p className="text-base sm:text-lg md:text-xl text-blue-50 font-medium">
-              BKD KABUPATN INTAN JAYA
+
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900 leading-tight">Di Luar Jangkauan</h2>
+              <p className="text-gray-500 mt-3 text-sm leading-relaxed">
+                Posisi Anda saat ini tidak berada dalam radius kantor. Silakan mendekat ke lokasi kantor untuk melakukan absensi.
+              </p>
+            </div>
+
+            <div className="w-full p-4 bg-gray-50 rounded-2xl border border-gray-100 text-left">
+              <div className="flex items-center gap-3 mb-1">
+                <div className="w-2 h-2 rounded-full bg-red-400"></div>
+                <p className="text-xs font-bold text-gray-400 uppercase tracking-wide">Info Lokasi</p>
+              </div>
+              <p className="text-sm font-semibold text-gray-800 break-words">{locationName}</p>
+              {location && (
+                <p className="text-[10px] text-gray-400 font-mono mt-1">
+                  GPS: {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
+                </p>
+              )}
+            </div>
+
+            <Button
+              onClick={verifyLocation}
+              disabled={loading}
+              className="w-full h-14 rounded-2xl text-lg font-semibold bg-red-600 hover:bg-red-700 active:scale-95 transition-all shadow-xl shadow-red-600/20 text-white"
+            >
+              <RefreshCw className={`mr-2 h-5 w-5 ${loading ? 'animate-spin' : ''}`} />
+              {loading ? 'Mengecek...' : 'Refresh Lokasi'}
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  // --- VIEW 2: INSIDE RANGE ---
+  return (
+    <div className="min-h-screen bg-slate-50 flex justify-center">
+      <div className="w-full max-w-md bg-white min-h-screen shadow-2xl relative flex flex-col">
+
+        {/* Header */}
+        <div className="bg-blue-600 text-white pt-12 pb-24 px-6 rounded-b-[2.5rem] relative overflow-hidden transition-all duration-500">
+          <div className="absolute top-0 right-0 w-64 h-64 bg-white opacity-5 rounded-full -translate-y-1/2 translate-x-1/4 pointer-events-none" />
+          <div className="absolute top-20 left-0 w-32 h-32 bg-white opacity-5 rounded-full -translate-x-1/2 pointer-events-none" />
+
+          <div className="flex justify-between items-start mb-6 relative z-10">
+            <div>
+              <p className="text-blue-100 text-sm font-medium">Selamat Datang,</p>
+              <h1 className="text-2xl font-bold mt-1 leading-tight">
+                {karyawanInfo ? karyawanInfo.nama.split(' ')[0] : 'ASN Kab. Intan Jaya'}
+              </h1>
+            </div>
+            <div className="bg-white/20 backdrop-blur-md p-2 rounded-xl">
+              <Fingerprint className="text-white w-8 h-8" style={{ display: 'var(--logo-fallback, block)' }} />
+            </div>
+          </div>
+
+          <div className="relative z-10">
+            <p className="text-blue-100 opacity-90 text-sm">
+              {mounted && currentTime ? formatDate(currentTime) : 'Memuat...'}
             </p>
-            <div className="flex items-center justify-center gap-2 text-xs sm:text-sm text-blue-200 bg-white/10 backdrop-blur-sm rounded-full px-4 py-2 inline-flex">
-              <Calendar className="h-3 w-3 sm:h-4 sm:w-4" />
-              <span>{formatDate()}</span>
+            <div className="text-4xl font-mono font-bold mt-1 tracking-tight min-h-[40px]">
+              {mounted && currentTime ? currentTime.toLocaleTimeString('id-ID', { hour12: false }) : '--:--:--'}
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Main Content */}
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 -mt-6 sm:-mt-8 pb-8 sm:pb-12">
-        <div className="space-y-4 sm:space-y-6">
-
-
-        {/* Alert Messages */}
-        {message && (
-          <Alert className={
-            message.type === 'success' ? 'border-green-500 bg-green-50' :
-            message.type === 'error' ? 'border-red-500 bg-red-50' :
-            'border-blue-500 bg-blue-50'
-          }>
-            {message.type === 'success' && <CheckCircle className="h-4 w-4 text-green-600" />}
-            {message.type === 'error' && <XCircle className="h-4 w-4 text-red-600" />}
-            <AlertDescription className={
-              message.type === 'success' ? 'text-green-800' :
-              message.type === 'error' ? 'text-red-800' :
-              'text-blue-800'
-            }>
-              {message.text}
-            </AlertDescription>
-          </Alert>
-        )}
-
-          {/* Input NIP Card */}
-          <Card className="shadow-2xl border-0 bg-white/90 backdrop-blur-sm overflow-hidden">
-            <CardHeader className="bg-gradient-to-r from-blue-50 to-indigo-50 border-b border-blue-100 pb-6">
-              <div className="flex items-center gap-3 sm:gap-4">
-                <div className="h-12 w-12 sm:h-14 sm:w-14 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl sm:rounded-2xl flex items-center justify-center shadow-lg">
-                  <User className="h-6 w-6 sm:h-7 sm:w-7 text-white" />
-                </div>
-                <div className="flex-1">
-                  <CardTitle className="text-xl sm:text-2xl text-gray-900">Input NIP</CardTitle>
-                  <CardDescription className="text-sm sm:text-base mt-1">
-                    Masukkan NIP untuk memulai absensi
-                  </CardDescription>
-                </div>
+        {/* Content */}
+        <div className="flex-1 px-6 -mt-16 pb-8 relative z-20 flex flex-col gap-6">
+          <Card className="border-none shadow-xl bg-white/95 backdrop-blur rounded-3xl overflow-hidden min-h-[300px] flex flex-col justify-center">
+            {isInRange === null ? (
+              <div className="flex flex-col items-center justify-center p-8 space-y-4">
+                <div className="w-12 h-12 border-4 border-blue-200 border-t-blue-600 rounded-full animate-spin"></div>
+                <p className="text-gray-500 text-sm font-medium animate-pulse">Memverifikasi lokasi anda...</p>
               </div>
-            </CardHeader>
-            <CardContent className="p-4 sm:p-6 md:p-8">
-              <div className="space-y-3 sm:space-y-4">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="nip" className="text-base sm:text-lg font-semibold text-gray-700">
-                    Nomor Induk Pegawai
-                  </Label>
-                  {hasSavedNip && (
-                    <Badge variant="outline" className="text-xs bg-green-50 border-green-300 text-green-700">
-                      💾 Tersimpan
-                    </Badge>
-                  )}
+            ) : !karyawanInfo ? (
+              <div className="p-8 flex flex-col items-center text-center space-y-6">
+                <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mb-2">
+                  <User className="w-8 h-8 text-blue-600" />
                 </div>
-                <div className="flex flex-col sm:flex-row gap-2 sm:gap-3">
+                <div>
+                  <h2 className="text-xl font-bold text-gray-800">Identitas Pegawai</h2>
+                  <p className="text-gray-500 text-sm mt-2">Masukkan NIP Anda untuk memulai</p>
+                </div>
+                <div className="w-full space-y-4">
                   <Input
-                    id="nip"
-                    type="text"
-                    placeholder="198001012005011001"
+                    placeholder="Nomor Induk Pegawai"
+                    className="text-center text-lg h-12 rounded-xl bg-gray-50 border-gray-200 focus:bg-white transition-all focus:ring-2 focus:ring-blue-500/20"
                     value={nip}
                     onChange={(e) => setNip(e.target.value)}
-                    onKeyPress={(e) => e.key === 'Enter' && checkStatus()}
-                    disabled={loading}
-                    className="flex-1 h-12 sm:h-14 text-base sm:text-lg px-4 rounded-xl border-2 focus:border-blue-500 focus:ring-4 focus:ring-blue-100 transition-all"
+                    onKeyDown={(e) => e.key === 'Enter' && checkStatus(nip)}
                   />
-                  <div className="flex gap-2 sm:gap-3">
-                    <Button
-                      onClick={checkStatus}
-                      disabled={loading || !nip.trim()}
-                      className="flex-1 sm:flex-none h-12 sm:h-14 px-6 sm:px-8 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 shadow-lg hover:shadow-xl transition-all duration-200 text-base sm:text-lg font-semibold rounded-xl"
-                    >
-                      <Search className="h-5 w-5 mr-2" />
-                      Cek Status
-                    </Button>
-                    {hasSavedNip && (
-                      <Button
-                        onClick={clearSavedNip}
-                        variant="outline"
-                        className="h-12 sm:h-14 px-4 sm:px-6 border-2 border-red-300 text-red-600 hover:bg-red-50 hover:border-red-400 rounded-xl"
-                        title="Hapus NIP yang tersimpan"
-                      >
-                        <Trash2 className="h-5 w-5" />
-                      </Button>
-                    )}
-                  </div>
+                  <Button
+                    className="w-full h-12 rounded-xl text-lg font-semibold bg-blue-600 hover:bg-blue-700 shadow-lg shadow-blue-600/20 active:scale-95 transition-all"
+                    onClick={() => checkStatus(nip)}
+                    disabled={loading || !nip}
+                  >
+                    {loading ? <RefreshCw className="animate-spin w-5 h-5" /> : 'Masuk'}
+                  </Button>
                 </div>
-                <p className="text-xs sm:text-sm text-gray-500">
-                  {hasSavedNip
-                    ? '💡 NIP tersimpan otomatis untuk 30 hari ke depan' 
-                    : 'Format: 18 digit angka (akan tersimpan setelah pengecekan berhasil)'}
+              </div>
+            ) : (
+              <div className="p-6">
+                <div className="flex items-center justify-between mb-6">
+                  <div className="flex items-center gap-3">
+                    <div className="w-12 h-12 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 font-bold text-lg shrink-0">
+                      {karyawanInfo.nama.charAt(0)}
+                    </div>
+                    <div className="overflow-hidden">
+                      <h3 className="font-bold text-gray-900 truncate max-w-[150px]">{karyawanInfo.nama}</h3>
+                      <p className="text-xs text-gray-500 truncate">{karyawanInfo.instansi}</p>
+                    </div>
+                  </div>
+                  <Button variant="ghost" size="icon" onClick={handleLogout} className="text-red-500 hover:text-red-600 hover:bg-red-50 rounded-xl">
+                    <SignOutIcon className="w-5 h-5" />
+                  </Button>
+                </div>
+
+                {attendanceStatus && (
+                  <div className="grid grid-cols-2 gap-4">
+                    {/* Check In Button */}
+                    <button
+                      onClick={() => handleAbsensi('masuk')}
+                      disabled={!attendanceStatus.canCheckIn || loading || !infoMasuk.canAbsen}
+                      className={`relative group p-4 rounded-2xl border-2 transition-all duration-300 flex flex-col items-center justify-center gap-3 text-center
+                        ${attendanceStatus.checkIn
+                          ? 'border-green-100 bg-green-50/50 cursor-default'
+                          : infoMasuk.canAbsen
+                            ? `${infoMasuk.border} ${infoMasuk.bg} hover:shadow-lg active:scale-95`
+                            : 'border-gray-100 bg-gray-50 opacity-60 cursor-not-allowed'
+                        }
+                      `}
+                    >
+                      <div className={`p-3 rounded-full ${attendanceStatus.checkIn ? 'bg-green-100 text-green-600' : 'bg-white shadow-sm'}`}>
+                        <LogIn className={`w-6 h-6 ${attendanceStatus.checkIn ? '' : infoMasuk.color}`} />
+                      </div>
+                      <div>
+                        <span className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1">Masuk</span>
+                        {attendanceStatus.checkIn ? (
+                          <span className="text-xl font-bold text-green-700">{formatTime(attendanceStatus.checkIn)}</span>
+                        ) : (
+                          <div className="flex flex-col">
+                            <span className={`text-lg font-bold ${infoMasuk.canAbsen ? infoMasuk.color : 'text-gray-400'}`}>
+                              {infoMasuk.canAbsen ? 'Tap Here' : 'Tutup'}
+                            </span>
+                            <span className="text-[10px] font-medium text-gray-500 mt-1 leading-tight">{infoMasuk.status}</span>
+                          </div>
+                        )}
+                      </div>
+                    </button>
+
+                    {/* Check Out Button */}
+                    <button
+                      onClick={() => handleAbsensi('pulang')}
+                      disabled={!attendanceStatus.canCheckOut || loading || !infoPulang.canAbsen}
+                      className={`relative group p-4 rounded-2xl border-2 transition-all duration-300 flex flex-col items-center justify-center gap-3 text-center
+                        ${attendanceStatus.checkOut
+                          ? 'border-orange-100 bg-orange-50/50 cursor-default'
+                          : infoPulang.canAbsen
+                            ? `${infoPulang.border} ${infoPulang.bg} hover:shadow-lg active:scale-95`
+                            : 'border-gray-100 bg-gray-50 opacity-60 cursor-not-allowed'
+                        }
+                      `}
+                    >
+                      <div className={`p-3 rounded-full ${attendanceStatus.checkOut ? 'bg-orange-100 text-orange-600' : 'bg-white shadow-sm'}`}>
+                        <LogOut className={`w-6 h-6 ${attendanceStatus.checkOut ? '' : infoPulang.color}`} />
+                      </div>
+                      <div>
+                        <span className="block text-xs font-medium text-gray-500 uppercase tracking-wider mb-1">Pulang</span>
+                        {attendanceStatus.checkOut ? (
+                          <span className="text-xl font-bold text-orange-700">{formatTime(attendanceStatus.checkOut)}</span>
+                        ) : (
+                          <div className="flex flex-col">
+                            <span className={`text-lg font-bold ${infoPulang.canAbsen ? infoPulang.color : 'text-gray-400'}`}>
+                              {infoPulang.canAbsen ? 'Tap Here' : 'Tutup'}
+                            </span>
+                            <span className="text-[10px] font-medium text-gray-500 mt-1 leading-tight">{infoPulang.status}</span>
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  </div>
+                )}
+
+                {/* Status Message Footer in Card */}
+                {attendanceStatus && (
+                  <div className="mt-4 text-center bg-gray-50 rounded-xl p-3 border border-gray-100">
+                    <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1 font-semibold">Jadwal Absensi (Global)</p>
+                    <div className="flex justify-between items-center text-xs text-gray-600 px-2">
+                      <span>Masuk: {scheduleLoaded ? `${schedule.masuk.startNormal} - ${schedule.masuk.endNormal}` : 'Memuat...'}</span>
+                      <span className="h-3 w-[1px] bg-gray-300 mx-2"></span>
+                      <span>Pulang: {scheduleLoaded ? `${schedule.pulang.startNormal} - ${schedule.pulang.endNormal}` : 'Memuat...'}</span>
+                    </div>
+                  </div>
+                )}
+
+              </div>
+            )}
+          </Card>
+
+          {/* Location Status Card */}
+          <Card className="border-none shadow-sm bg-gray-50 rounded-2xl">
+            <div className="p-4 flex items-center gap-4">
+              <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${isInRange ? 'bg-green-100 text-green-600' : 'bg-green-100 text-green-600'}`}>
+                <MapPin className="w-5 h-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-semibold text-gray-500 uppercase">Status Lokasi</p>
+                <p className="text-sm font-medium truncate text-green-700">
+                  {locationName}
                 </p>
               </div>
-            </CardContent>
+              <Button variant="ghost" size="icon" onClick={verifyLocation} className="shrink-0 h-8 w-8 text-gray-400">
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+              </Button>
+            </div>
           </Card>
 
-          {/* Karyawan Info Card */}
-          {karyawanInfo && (
-            <Card className="border-0 shadow-2xl bg-gradient-to-br from-blue-50 via-indigo-50 to-purple-50 overflow-hidden relative">
-              <div className="absolute top-0 right-0 w-40 h-40 bg-gradient-to-br from-blue-400/20 to-indigo-400/20 rounded-full -mr-20 -mt-20"></div>
-              
-              <CardHeader className="relative pb-4">
-                <div className="flex items-center gap-3 sm:gap-4">
-                  <div className="h-12 w-12 sm:h-16 sm:w-16 bg-gradient-to-br from-blue-500 to-indigo-600 rounded-xl sm:rounded-2xl flex items-center justify-center shadow-xl">
-                    <User className="h-6 w-6 sm:h-8 sm:w-8 text-white" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-xl sm:text-2xl text-blue-900">Informasi Pegawai</CardTitle>
-                    <p className="text-sm sm:text-base text-blue-700 font-medium mt-1">Data terverifikasi</p>
-                  </div>
-                </div>
-              </CardHeader>
-              
-              <CardContent className="relative space-y-3 sm:space-y-4">
-                <div className="grid sm:grid-cols-2 gap-3 sm:gap-4">
-                  <div className="bg-white/70 backdrop-blur-sm rounded-xl sm:rounded-2xl p-4 sm:p-5 border-2 border-blue-200 shadow-md hover:shadow-lg transition-shadow">
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 sm:h-12 sm:w-12 bg-blue-100 rounded-lg sm:rounded-xl flex items-center justify-center flex-shrink-0">
-                        <User className="h-5 w-5 sm:h-6 sm:w-6 text-blue-600" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm text-gray-600 mb-1 font-medium">Nama Lengkap</p>
-                        <p className="font-bold text-base sm:text-lg text-gray-900 break-words">{karyawanInfo.nama}</p>
-                      </div>
-                    </div>
-                  </div>
-                  
-                  <div className="bg-white/70 backdrop-blur-sm rounded-xl sm:rounded-2xl p-4 sm:p-5 border-2 border-indigo-200 shadow-md hover:shadow-lg transition-shadow">
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 sm:h-12 sm:w-12 bg-indigo-100 rounded-lg sm:rounded-xl flex items-center justify-center flex-shrink-0">
-                        <Building2 className="h-5 w-5 sm:h-6 sm:w-6 text-indigo-600" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm text-gray-600 mb-1 font-medium">Instansi</p>
-                        <p className="font-bold text-base sm:text-lg text-gray-900 break-words">{karyawanInfo.instansi}</p>
-                      </div>
-                    </div>
-                  </div>
-                  
-                  <div className="bg-white/70 backdrop-blur-sm rounded-xl sm:rounded-2xl p-4 sm:p-5 border-2 border-purple-200 shadow-md hover:shadow-lg transition-shadow">
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 sm:h-12 sm:w-12 bg-purple-100 rounded-lg sm:rounded-xl flex items-center justify-center flex-shrink-0">
-                        <Fingerprint className="h-5 w-5 sm:h-6 sm:w-6 text-purple-600" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm text-gray-600 mb-1 font-medium">NIP</p>
-                        <p className="font-bold text-sm sm:text-base text-gray-900 font-mono break-all">{karyawanInfo.nip}</p>
-                      </div>
-                    </div>
-                  </div>
-                  
-                  <div className="bg-white/70 backdrop-blur-sm rounded-xl sm:rounded-2xl p-4 sm:p-5 border-2 border-cyan-200 shadow-md hover:shadow-lg transition-shadow">
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 sm:h-12 sm:w-12 bg-cyan-100 rounded-lg sm:rounded-xl flex items-center justify-center flex-shrink-0">
-                        <Fingerprint className="h-5 w-5 sm:h-6 sm:w-6 text-cyan-600" />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm text-gray-600 mb-1 font-medium">Finger ID</p>
-                        <p className="font-bold text-base sm:text-lg text-gray-900 font-mono">{karyawanInfo.fingerId}</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              
-                
-                {/* Location Status */}
-                {location && (
-                  <div className="bg-gradient-to-r from-green-50 to-emerald-50 border-2 border-green-300 rounded-xl sm:rounded-2xl p-3 sm:p-4 shadow-md">
-                    <div className="flex items-start gap-3">
-                      <div className="h-10 w-10 sm:h-12 sm:w-12 bg-green-100 rounded-lg sm:rounded-xl flex items-center justify-center flex-shrink-0">
-                        <MapPin className="h-5 w-5 sm:h-6 sm:w-6 text-green-600" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm sm:text-base font-bold text-green-800 mb-1">📍 Lokasi Terdeteksi</p>
-                        <p className="text-xs sm:text-sm text-green-700 font-mono break-all">
-                          {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
-                        </p>
-                        <p className="text-xs text-green-600 mt-1">Akurasi: ±{location.accuracy.toFixed(0)} meter</p>
-                      </div>
-                    </div>
-                  </div>
-                )}
-                
-                {locationStatus === 'loading' && (
-                  <div className="bg-blue-50 border-2 border-blue-300 rounded-xl sm:rounded-2xl p-3 sm:p-4">
-                    <div className="flex items-center gap-3">
-                      <Navigation className="h-6 w-6 text-blue-600 animate-pulse" />
-                      <p className="text-sm sm:text-base text-blue-800 font-semibold">Mendeteksi lokasi...</p>
-                    </div>
-                  </div>
-                )}
-                
-                {locationStatus === 'error' && (
-                  <div className="bg-red-50 border-2 border-red-300 rounded-xl sm:rounded-2xl p-3 sm:p-4">
-                    <div className="flex items-center gap-3">
-                      <MapPin className="h-6 w-6 text-red-600" />
-                      <p className="text-sm sm:text-base text-red-800 font-semibold">Gagal mendeteksi lokasi. Pastikan GPS aktif.</p>
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Status Absensi Card */}
-          {attendanceStatus && (
-            <Card className="border-0 shadow-2xl bg-white/90 backdrop-blur-md overflow-hidden">
-              <CardHeader className="bg-gradient-to-r from-orange-50 to-red-50 border-b border-orange-100">
-                <div className="flex items-center gap-3 sm:gap-4">
-                  <div className="h-12 w-12 sm:h-16 sm:w-16 bg-gradient-to-br from-orange-500 to-red-600 rounded-xl sm:rounded-2xl flex items-center justify-center shadow-xl">
-                    <Clock className="h-6 w-6 sm:h-8 sm:w-8 text-white" />
-                  </div>
-                  <div>
-                    <CardTitle className="text-xl sm:text-2xl">Status Absensi</CardTitle>
-                    <p className="text-sm sm:text-base text-gray-600">Rekaman hari ini</p>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="p-4 sm:p-6 md:p-8">
-                <div className="grid sm:grid-cols-2 gap-4 sm:gap-6">
-                  <div className="relative overflow-hidden rounded-2xl border-2 border-green-300 bg-gradient-to-br from-green-50 via-emerald-50 to-teal-50 p-5 sm:p-6 shadow-lg hover:shadow-xl transition-shadow">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-green-400/10 rounded-full -mr-16 -mt-16"></div>
-                    <div className="relative">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2 sm:gap-3">
-                          <div className="h-10 w-10 sm:h-12 sm:w-12 bg-green-100 rounded-xl flex items-center justify-center">
-                            <LogIn className="h-5 w-5 sm:h-6 sm:w-6 text-green-600" />
-                          </div>
-                          <span className="text-sm sm:text-base font-bold text-gray-700">Masuk</span>
-                        </div>
-                        {attendanceStatus.checkIn ? (
-                          <Badge className="bg-green-500 shadow-md px-3 py-1">Sudah</Badge>
-                        ) : (
-                          <Badge variant="outline" className="border-gray-400 text-gray-600 px-3 py-1">Belum</Badge>
-                        )}
-                      </div>
-                      <p className="text-3xl sm:text-4xl font-bold text-gray-900 mb-2">
-                        {formatTime(attendanceStatus.checkIn)}
-                      </p>
-                      {attendanceStatus.checkIn && (
-                        <div className="flex items-center gap-1 text-sm text-green-700">
-                          <CheckCircle className="h-4 w-4" />
-                          <span className="font-semibold">Tercatat</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="relative overflow-hidden rounded-2xl border-2 border-orange-300 bg-gradient-to-br from-orange-50 via-amber-50 to-red-50 p-5 sm:p-6 shadow-lg hover:shadow-xl transition-shadow">
-                    <div className="absolute top-0 right-0 w-32 h-32 bg-orange-400/10 rounded-full -mr-16 -mt-16"></div>
-                    <div className="relative">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center gap-2 sm:gap-3">
-                          <div className="h-10 w-10 sm:h-12 sm:w-12 bg-orange-100 rounded-xl flex items-center justify-center">
-                            <LogOut className="h-5 w-5 sm:h-6 sm:w-6 text-orange-600" />
-                          </div>
-                          <span className="text-sm sm:text-base font-bold text-gray-700">Pulang</span>
-                        </div>
-                        {attendanceStatus.checkOut ? (
-                          <Badge className="bg-orange-500 shadow-md px-3 py-1">Sudah</Badge>
-                        ) : (
-                          <Badge variant="outline" className="border-gray-400 text-gray-600 px-3 py-1">Belum</Badge>
-                        )}
-                      </div>
-                      <p className="text-3xl sm:text-4xl font-bold text-gray-900 mb-2">
-                        {formatTime(attendanceStatus.checkOut)}
-                      </p>
-                      {attendanceStatus.checkOut && (
-                        <div className="flex items-center gap-1 text-sm text-orange-700">
-                          <CheckCircle className="h-4 w-4" />
-                          <span className="font-semibold">Tercatat</span>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-          {/* Action Buttons */}
-          {karyawanInfo && attendanceStatus && (
-            <Card className="border-0 shadow-2xl bg-gradient-to-br from-white to-gray-50">
-              <CardHeader>
-                <CardTitle className="text-xl sm:text-2xl">Lakukan Absensi</CardTitle>
-                <CardDescription className="text-sm sm:text-base">
-                  Klik tombol di bawah untuk mencatat kehadiran
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="p-4 sm:p-6 md:p-8">
-                <div className="grid sm:grid-cols-2 gap-4 sm:gap-6">
-                  <Button
-                    onClick={() => handleAbsensi('masuk')}
-                    disabled={loading || !attendanceStatus.canCheckIn}
-                    className="h-28 sm:h-32 bg-gradient-to-br from-green-500 to-emerald-600 hover:from-green-600 hover:to-emerald-700 shadow-xl hover:shadow-2xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed group rounded-2xl"
-                  >
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="h-14 w-14 sm:h-16 sm:w-16 bg-white/20 rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                        <LogIn className="h-7 w-7 sm:h-8 sm:w-8" />
-                      </div>
-                      <div className="text-center">
-                        <div className="font-bold text-xl sm:text-2xl">Absen Masuk</div>
-                        <div className="text-xs sm:text-sm opacity-90 mt-1">
-                          {attendanceStatus.canCheckIn ? 'Tap untuk check-in' : 'Sudah tercatat'}
-                        </div>
-                      </div>
-                    </div>
-                  </Button>
-
-                  <Button
-                    onClick={() => handleAbsensi('pulang')}
-                    disabled={loading || !attendanceStatus.canCheckOut}
-                    className="h-28 sm:h-32 bg-gradient-to-br from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 shadow-xl hover:shadow-2xl transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed group rounded-2xl"
-                  >
-                    <div className="flex flex-col items-center gap-3">
-                      <div className="h-14 w-14 sm:h-16 sm:w-16 bg-white/20 rounded-2xl flex items-center justify-center group-hover:scale-110 transition-transform">
-                        <LogOut className="h-7 w-7 sm:h-8 sm:w-8" />
-                      </div>
-                      <div className="text-center">
-                        <div className="font-bold text-xl sm:text-2xl">Absen Pulang</div>
-                        <div className="text-xs sm:text-sm opacity-90 mt-1">
-                          {attendanceStatus.canCheckOut 
-                            ? 'Tap untuk check-out' 
-                            : !attendanceStatus.checkIn 
-                              ? 'Masuk dulu' 
-                              : 'Sudah tercatat'
-                          }
-                        </div>
-                      </div>
-                    </div>
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Info Card */}
-          <Card className="border-0 shadow-lg bg-gradient-to-br from-gray-50 to-blue-50">
-            <CardContent className="p-6 sm:p-8">
-              <div className="text-sm sm:text-base text-gray-700 space-y-3">
-                <p className="font-bold text-lg text-gray-900">📋 Petunjuk Penggunaan:</p>
-                <ol className="list-decimal list-inside space-y-2 ml-2">
-                  <li className="text-gray-700">Masukkan NIP Anda pada kolom yang tersedia</li>
-                  <li className="text-gray-700">Klik tombol "Cek Status" untuk melihat status absensi hari ini</li>
-                  <li className="text-gray-700">Klik tombol "Absen Masuk" saat datang ke kantor</li>
-                  <li className="text-gray-700">Klik tombol "Absen Pulang" saat meninggalkan kantor</li>
-                </ol>
-                <div className="mt-4 p-3 bg-blue-100 rounded-lg border border-blue-200">
-                  <p className="text-xs sm:text-sm text-blue-800">
-                    <strong>💡 Catatan:</strong> Sistem akan otomatis mendeteksi lokasi dan mencatat absensi Anda menggunakan Finger ID yang terdaftar.
-                  </p>
-                </div>
-                <div className="mt-4 p-3 bg-green-50 rounded-lg border border-green-200">
-                  <div className="text-xs sm:text-sm text-green-800">
-                    <p className="font-bold">📱 Cara Install Aplikasi:</p>
-                    <ul className="mt-2 ml-4 list-disc text-xs sm:text-sm space-y-1">
-                      <li><strong>Desktop Chrome/Edge:</strong> Klik ikon ⋮ (menu titik tiga) di kanan address bar → "Install aplikasi"</li>
-                      <li><strong>Android Chrome:</strong> Klik menu ⋮ → "Install app" atau "Add to Home Screen"</li>
-                      <li><strong>iPhone/iPad Safari:</strong> Klik tombol Share <strong>⎋</strong> → "Add to Home Screen"</li>
-                    </ul>
-                    <p className="mt-2 text-green-700">
-                      Setelah diinstall, aplikasi akan muncul di homescreen dan bisa diakses offline
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+          <div className="mt-auto text-center space-y-3 py-4">
+            {showInstallBtn && (
+              <Button
+                onClick={handleInstallClick}
+                variant="outline"
+                className="rounded-full border-blue-200 text-blue-600 hover:bg-blue-50 text-xs h-8 px-4"
+              >
+                <Download className="mr-2 h-3 w-3" />
+                Install Aplikasi Absensi
+              </Button>
+            )}
+            <div>
+              <p className="text-xs text-gray-400">Sistem Absensi Digital &copy; 2025</p>
+              <p className="text-[10px] text-gray-300">BKD Kabupaten Intan Jaya</p>
+            </div>
+          </div>
         </div>
       </div>
     </div>
